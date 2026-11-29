@@ -11,8 +11,8 @@ using SalonSphere.Infrastructure.Data;
 namespace SalonSphere.Infrastructure.Migrations
 {
     [DbContext(typeof(ApplicationDbContext))]
-    [Migration("20261126122034_CreateAppointmentsTable")]
-    partial class CreateAppointmentsTable
+    [Migration("20261129113644_InitialMigration")]
+    partial class InitialMigration
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -40,6 +40,9 @@ namespace SalonSphere.Infrastructure.Migrations
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime(6)");
+
+                    b.Property<int?>("CustomerId")
+                        .HasColumnType("int");
 
                     b.Property<string>("CustomerName")
                         .IsRequired()
@@ -72,6 +75,8 @@ namespace SalonSphere.Infrastructure.Migrations
                         .HasDefaultValue("Pending");
 
                     b.HasKey("AppointmentId");
+
+                    b.HasIndex("CustomerId");
 
                     b.HasIndex("ServiceId");
 
@@ -123,6 +128,127 @@ namespace SalonSphere.Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("AppointmentPreferences");
+                });
+
+            modelBuilder.Entity("SalonSphere.Core.Entities.Customer", b =>
+                {
+                    b.Property<int>("CustomerId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("CustomerName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<string>("CustomerType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasDefaultValue("New");
+
+                    b.Property<string>("Email")
+                        .HasMaxLength(150)
+                        .HasColumnType("varchar(150)");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(true);
+
+                    b.Property<string>("Phone")
+                        .IsRequired()
+                        .HasMaxLength(15)
+                        .HasColumnType("varchar(15)");
+
+                    b.Property<int>("SalonId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.HasKey("CustomerId");
+
+                    b.HasIndex("SalonId", "Phone")
+                        .IsUnique();
+
+                    b.ToTable("Customers", (string)null);
+                });
+
+            modelBuilder.Entity("SalonSphere.Core.Entities.Designation", b =>
+                {
+                    b.Property<int>("DesignationId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    b.Property<string>("DesignationName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("tinyint(1)");
+
+                    b.HasKey("DesignationId");
+
+                    b.HasIndex("DesignationName")
+                        .IsUnique();
+
+                    b.ToTable("Designations", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            DesignationId = 1,
+                            DesignationName = "Manager",
+                            IsActive = true
+                        },
+                        new
+                        {
+                            DesignationId = 2,
+                            DesignationName = "Senior Beautician",
+                            IsActive = true
+                        },
+                        new
+                        {
+                            DesignationId = 3,
+                            DesignationName = "Beautician",
+                            IsActive = true
+                        },
+                        new
+                        {
+                            DesignationId = 4,
+                            DesignationName = "Hair Stylist",
+                            IsActive = true
+                        },
+                        new
+                        {
+                            DesignationId = 5,
+                            DesignationName = "Makeup Artist",
+                            IsActive = true
+                        },
+                        new
+                        {
+                            DesignationId = 6,
+                            DesignationName = "Nail Artist",
+                            IsActive = true
+                        },
+                        new
+                        {
+                            DesignationId = 7,
+                            DesignationName = "Receptionist",
+                            IsActive = true
+                        },
+                        new
+                        {
+                            DesignationId = 8,
+                            DesignationName = "Tattoo Artist",
+                            IsActive = true
+                        });
                 });
 
             modelBuilder.Entity("SalonSphere.Core.Entities.EmailOtp", b =>
@@ -442,6 +568,72 @@ namespace SalonSphere.Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("ServiceCategories", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            CategoryId = 1,
+                            CategoryName = "Hair",
+                            CreatedAt = new DateTime(2026, 11, 26, 0, 0, 0, 0, DateTimeKind.Unspecified),
+                            Description = "Hair cutting, styling and hair treatments",
+                            IsActive = true
+                        },
+                        new
+                        {
+                            CategoryId = 2,
+                            CategoryName = "Skin Care",
+                            CreatedAt = new DateTime(2026, 11, 26, 0, 0, 0, 0, DateTimeKind.Unspecified),
+                            Description = "Facial, cleanup and skincare treatments",
+                            IsActive = true
+                        },
+                        new
+                        {
+                            CategoryId = 3,
+                            CategoryName = "Nail Care",
+                            CreatedAt = new DateTime(2026, 11, 26, 0, 0, 0, 0, DateTimeKind.Unspecified),
+                            Description = "Nail extensions, nail art and nail treatments",
+                            IsActive = true
+                        },
+                        new
+                        {
+                            CategoryId = 4,
+                            CategoryName = "Tattoo",
+                            CreatedAt = new DateTime(2026, 11, 26, 0, 0, 0, 0, DateTimeKind.Unspecified),
+                            Description = "Tattoo designing and tattoo services",
+                            IsActive = true
+                        },
+                        new
+                        {
+                            CategoryId = 5,
+                            CategoryName = "Makeup",
+                            CreatedAt = new DateTime(2026, 11, 26, 0, 0, 0, 0, DateTimeKind.Unspecified),
+                            Description = "Party makeup, bridal makeup and professional makeup",
+                            IsActive = true
+                        },
+                        new
+                        {
+                            CategoryId = 6,
+                            CategoryName = "Waxing",
+                            CreatedAt = new DateTime(2026, 11, 26, 0, 0, 0, 0, DateTimeKind.Unspecified),
+                            Description = "Facial and body waxing services",
+                            IsActive = true
+                        },
+                        new
+                        {
+                            CategoryId = 7,
+                            CategoryName = "Threading",
+                            CreatedAt = new DateTime(2026, 11, 26, 0, 0, 0, 0, DateTimeKind.Unspecified),
+                            Description = "Eyebrow, upper lip and facial threading",
+                            IsActive = true
+                        },
+                        new
+                        {
+                            CategoryId = 8,
+                            CategoryName = "Spa & Massage",
+                            CreatedAt = new DateTime(2026, 11, 26, 0, 0, 0, 0, DateTimeKind.Unspecified),
+                            Description = "Hair spa, body massage and relaxation treatments",
+                            IsActive = true
+                        });
                 });
 
             modelBuilder.Entity("SalonSphere.Core.Entities.Staff", b =>
@@ -452,6 +644,9 @@ namespace SalonSphere.Infrastructure.Migrations
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime(6)");
+
+                    b.Property<int>("DesignationId")
+                        .HasColumnType("int");
 
                     b.Property<string>("Email")
                         .HasMaxLength(150)
@@ -467,16 +662,31 @@ namespace SalonSphere.Infrastructure.Migrations
                         .HasColumnType("tinyint(1)")
                         .HasDefaultValue(true);
 
+                    b.Property<DateTime?>("JoiningDate")
+                        .HasColumnType("datetime(6)");
+
                     b.Property<string>("Phone")
                         .HasMaxLength(15)
                         .HasColumnType("varchar(15)");
+
+                    b.Property<string>("ProfileImage")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<decimal>("Salary")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("decimal(10,2)");
 
                     b.Property<int>("SalonId")
                         .HasColumnType("int");
 
                     b.HasKey("StaffId");
 
-                    b.HasIndex("SalonId");
+                    b.HasIndex("DesignationId");
+
+                    b.HasIndex("SalonId", "Email");
+
+                    b.HasIndex("SalonId", "Phone");
 
                     b.ToTable("Staff", (string)null);
                 });
@@ -540,6 +750,11 @@ namespace SalonSphere.Infrastructure.Migrations
 
             modelBuilder.Entity("SalonSphere.Core.Entities.Appointment", b =>
                 {
+                    b.HasOne("SalonSphere.Core.Entities.Customer", "Customer")
+                        .WithMany("Appointments")
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("SalonSphere.Core.Entities.Salon", "Salon")
                         .WithMany()
                         .HasForeignKey("SalonId")
@@ -558,6 +773,8 @@ namespace SalonSphere.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.Navigation("Customer");
+
                     b.Navigation("Salon");
 
                     b.Navigation("Service");
@@ -571,6 +788,17 @@ namespace SalonSphere.Infrastructure.Migrations
                         .WithOne("AppointmentPreference")
                         .HasForeignKey("SalonSphere.Core.Entities.AppointmentPreference", "SalonId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Salon");
+                });
+
+            modelBuilder.Entity("SalonSphere.Core.Entities.Customer", b =>
+                {
+                    b.HasOne("SalonSphere.Core.Entities.Salon", "Salon")
+                        .WithMany()
+                        .HasForeignKey("SalonId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("Salon");
@@ -639,11 +867,19 @@ namespace SalonSphere.Infrastructure.Migrations
 
             modelBuilder.Entity("SalonSphere.Core.Entities.Staff", b =>
                 {
+                    b.HasOne("SalonSphere.Core.Entities.Designation", "Designation")
+                        .WithMany("StaffMembers")
+                        .HasForeignKey("DesignationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("SalonSphere.Core.Entities.Salon", "Salon")
                         .WithMany()
                         .HasForeignKey("SalonId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("Designation");
 
                     b.Navigation("Salon");
                 });
@@ -664,6 +900,16 @@ namespace SalonSphere.Infrastructure.Migrations
                     b.Navigation("Role");
 
                     b.Navigation("Salon");
+                });
+
+            modelBuilder.Entity("SalonSphere.Core.Entities.Customer", b =>
+                {
+                    b.Navigation("Appointments");
+                });
+
+            modelBuilder.Entity("SalonSphere.Core.Entities.Designation", b =>
+                {
+                    b.Navigation("StaffMembers");
                 });
 
             modelBuilder.Entity("SalonSphere.Core.Entities.Role", b =>

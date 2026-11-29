@@ -1,8 +1,667 @@
-﻿using SalonSphere.Application.Interfaces;
+﻿using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using SalonSphere.Application.DTOs;
+using SalonSphere.Application.Helper;
+using SalonSphere.Application.Interfaces;
+using SalonSphere.Core.Entities;
+using SalonSphere.Infrastructure.Data;
+using System.Security.Claims;
 
 namespace SalonSphere.Infrastructure.Services
 {
-    public class AppointmentService:IAppointmentService
+    public class AppointmentService : IAppointmentService
     {
+        private readonly ApplicationDbContext _context;
+        private readonly IHttpContextAccessor _httpContextAccessor;
+
+        private static readonly string[] ValidStatuses =
+       {
+            "Pending",
+            "Confirmed",
+            "Completed",
+            "Cancelled"
+        };
+        public AppointmentService(ApplicationDbContext context, IHttpContextAccessor httpContextAccessor)
+        {
+            _context = context;
+            _httpContextAccessor = httpContextAccessor;
+        }
+
+        // GET LOGGED-IN USER SALON ID
+        private async Task<int> GetSalonIdAsync()
+        {
+            var userId = _httpContextAccessor.HttpContext?.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+
+            if (!int.TryParse(userId, out int id))
+                throw new UnauthorizedAccessException("Invalid user.");
+
+            var salonId = await _context.Users
+                .Where(u => u.UserId == id)
+                .Select(u => u.SalonId)
+                .FirstOrDefaultAsync();
+
+            if (!salonId.HasValue)
+                throw new UnauthorizedAccessException("Salon not found for logged-in user.");
+
+            return salonId.Value;
+        }
+
+        // GET ALL APPOINTMENTS
+        public async Task<ApiResponse<List<AppointmentResDto>>> GetAllAsync(string? search, string? status, DateTime? date, int? staffId)
+        {
+            int salonId = await GetSalonIdAsync();
+
+            var query = _context.Appointments
+                .AsNoTracking()
+                .Include(a => a.Service)
+                .Include(a => a.Staff)
+                .Where(a => a.SalonId == salonId);
+
+            // SEARCH
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                search = search.Trim();
+
+                query = query.Where(a => a.CustomerName.Contains(search) || a.CustomerPhone.Contains(search) || a.Service.ServiceName.Contains(search) || a.Staff.FullName.Contains(search));
+            }
+
+            // STATUS FILTER
+            if (!string.IsNullOrWhiteSpace(status) && status != "All")
+            {
+                if (!IsValidStatus(status))
+                {
+                    return new ApiResponse<List<AppointmentResDto>>
+                    {
+                        Success = false,
+                        Message = "Invalid appointment status.",
+                        Data = new List<AppointmentResDto>()
+                    };
+                }
+
+                string normalizedStatus = ValidStatuses.First(s => s.Equals(status, StringComparison.OrdinalIgnoreCase));
+
+                query = query.Where(a => a.Status == normalizedStatus);
+            }
+
+            // DATE FILTER
+            if (date.HasValue)
+            {
+                var selectedDate = date.Value.Date;
+
+                query = query.Where(a => a.AppointmentDate >= selectedDate && a.AppointmentDate < selectedDate.AddDays(1));
+            }
+
+            // STAFF FILTER
+            if (staffId.HasValue)
+            {
+                query = query.Where(a => a.StaffId == staffId.Value);
+            }
+
+            var appointments = await query.OrderBy(a => a.AppointmentDate).ThenBy(a => a.AppointmentTime).ToListAsync();
+
+            var result = appointments.Select(MapAppointment).ToList();
+
+            return new ApiResponse<List<AppointmentResDto>>
+            {
+                Success = true,
+                Message = result.Count > 0 ? "Appointments retrieved successfully." : "No appointments found.",
+                Data = result
+            };
+        }
+
+        // GET APPOINTMENT BY ID
+        public async Task<ApiResponse<AppointmentResDto?>> GetByIdAsync(int id)
+        {
+            int salonId = await GetSalonIdAsync();
+
+            var appointment = await _context.Appointments
+                .AsNoTracking()
+                .Include(a => a.Service)
+                .Include(a => a.Staff)
+                .FirstOrDefaultAsync(a => a.AppointmentId == id && a.SalonId == salonId);
+
+            if (appointment == null)
+            {
+                return new ApiResponse<AppointmentResDto?>
+                {
+                    Success = false,
+                    Message = "Appointment not found.",
+                    Data = null
+                };
+            }
+
+            return new ApiResponse<AppointmentResDto?>
+            {
+                Success = true,
+                Message = "Appointment retrieved successfully.",
+                Data = MapAppointment(appointment)
+            };
+        }
+
+
+        // CREATE APPOINTMENT
+        public async Task<ApiResponse<AppointmentResDto>> CreateAsync(CreateAppointmentReqDto request)
+        {
+            int salonId = await GetSalonIdAsync();
+
+            // 1. VALIDATE CUSTOMER DETAILS
+            var customerResult = await GetCustomerDetailsAsync(salonId,request.CustomerId,request.CustomerName,request.CustomerPhone);
+
+            if (!customerResult.Success)
+            {
+                return new ApiResponse<AppointmentResDto>
+                {
+                    Success = false,
+                    Message = customerResult.Message,
+                    Data = null
+                };
+            }
+
+            // 2. VALIDATE SERVICE
+            var service = await _context.Services.FirstOrDefaultAsync(s => s.ServiceId == request.ServiceId && s.SalonId == salonId && s.IsActive);
+
+            if (service == null)
+            {
+                return new ApiResponse<AppointmentResDto>
+                {
+                    Success = false,
+                    Message = "Service not found or inactive.",
+                    Data = null
+                };
+            }
+
+            // 3. VALIDATE STAFF
+            var staff = await _context.StaffMembers.FirstOrDefaultAsync(s => s.StaffId == request.StaffId && s.SalonId == salonId && s.IsActive);
+
+            if (staff == null)
+            {
+                return new ApiResponse<AppointmentResDto>
+                {
+                    Success = false,
+                    Message = "Staff member not found or inactive.",
+                    Data = null
+                };
+            }
+
+            // 4. VALIDATE APPOINTMENT DATE AND TIME
+            if (!IsValidDateTime(request.AppointmentDate, request.AppointmentTime))
+            {
+                return new ApiResponse<AppointmentResDto>
+                {
+                    Success = false,
+                    Message = "Invalid appointment date or time.",
+                    Data = null
+                };
+            }
+
+            if (request.Amount <= 0 || service.DurationMinutes <= 0)
+            {
+                return new ApiResponse<AppointmentResDto>
+                {
+                    Success = false,
+                    Message = "Invalid appointment amount or service duration.",
+                    Data = null
+                };
+            }
+
+            // 5. CHECK STAFF AVAILABILITY
+            bool isAvailable = await IsStaffAvailableAsync(salonId,staff.StaffId,request.AppointmentDate,request.AppointmentTime,service.DurationMinutes);
+
+            if (!isAvailable)
+            {
+                return new ApiResponse<AppointmentResDto>
+                {
+                    Success = false,
+                    Message = "Staff already has an appointment during this time.",
+                    Data = null
+                };
+            }
+
+            // 6. FIND OR CREATE CUSTOMER
+            Customer? customer = null;
+            bool isNewCustomer = false;
+
+            if (request.CustomerId.HasValue)
+            {
+                customer = await _context.Customers.FirstOrDefaultAsync(c => c.CustomerId == request.CustomerId.Value && c.SalonId == salonId && c.IsActive);
+            }
+            else
+            {
+                string phone = request.CustomerPhone!.Trim();
+
+                customer = await _context.Customers.FirstOrDefaultAsync(c => c.SalonId == salonId && c.Phone == phone);
+
+                if (customer == null)
+                {
+                    customer = new Customer
+                    {
+                        SalonId = salonId,
+                        CustomerName = request.CustomerName!.Trim(),
+                        Phone = phone,
+                        Email = null,
+                        CustomerType = "New",
+                        IsActive = true,
+                        CreatedAt = DateTime.UtcNow
+                    };
+
+                    isNewCustomer = true;
+                }
+            }
+
+            // VALIDATE CUSTOMER
+            if (customer == null)
+            {
+                return new ApiResponse<AppointmentResDto>
+                {
+                    Success = false,
+                    Message = "Customer not found or inactive.",
+                    Data = null
+                };
+            }
+
+            // 7. CREATE CUSTOMER AND APPOINTMENT USING TRANSACTION
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+
+            try
+            {
+                // SAVE NEW CUSTOMER FIRST
+                if (isNewCustomer)
+                {
+                    _context.Customers.Add(customer);
+                    await _context.SaveChangesAsync();
+                }
+
+                if (customer.CustomerId <= 0)
+                {
+                    throw new InvalidOperationException("Customer could not be created or found.");
+                }
+
+                // CREATE APPOINTMENT
+                var appointment = new Appointment
+                {
+                    SalonId = salonId,
+                    CustomerId = customer.CustomerId,
+                    CustomerName = customer.CustomerName,
+                    CustomerPhone = customer.Phone,
+                    ServiceId = service.ServiceId,
+                    StaffId = staff.StaffId,
+                    AppointmentDate = request.AppointmentDate.Date,
+                    AppointmentTime = request.AppointmentTime,
+                    Amount = request.Amount,
+                    Status = "Pending",
+                    Notes = request.Notes?.Trim(),
+                    CreatedAt = DateTime.UtcNow
+                };
+
+                _context.Appointments.Add(appointment);
+                await _context.SaveChangesAsync();
+
+                // COMMIT TRANSACTION
+                await transaction.CommitAsync();
+
+                appointment.Service = service;
+                appointment.Staff = staff;
+
+                return new ApiResponse<AppointmentResDto>
+                {
+                    Success = true,
+                    Message = "Appointment created successfully.",
+                    Data = MapAppointment(appointment)
+                };
+            }
+            catch (DbUpdateException ex)
+            {
+                await transaction.RollbackAsync();
+
+                var errorMessage = ex.InnerException?.Message ?? ex.Message;
+                Console.WriteLine("DATABASE ERROR: " + errorMessage);
+
+                throw;
+            }
+            catch
+            {
+                await transaction.RollbackAsync();
+                throw;
+            }
+        }
+
+
+        // UPDATE APPOINTMENT
+        public async Task<ApiResponse<AppointmentResDto?>> UpdateAsync(int id, UpdateAppointmentReqDto request)
+        {
+            int salonId = await GetSalonIdAsync();
+
+            var appointment = await _context.Appointments
+                .Include(a => a.Service)
+                .Include(a => a.Staff)
+                .FirstOrDefaultAsync(a => a.AppointmentId == id && a.SalonId == salonId);
+
+            if (appointment == null)
+            {
+                return new ApiResponse<AppointmentResDto?>
+                {
+                    Success = false,
+                    Message = "Appointment not found.",
+                    Data = null
+                };
+            }
+
+            if (appointment.Status == "Cancelled" || appointment.Status == "Completed")
+            {
+                return new ApiResponse<AppointmentResDto?>
+                {
+                    Success = false,
+                    Message = "Completed or cancelled appointments cannot be updated.",
+                    Data = null
+                };
+            }
+
+            // VALIDATE CUSTOMER
+            var customerResult = await GetCustomerDetailsAsync(salonId, request.CustomerId, request.CustomerName, request.CustomerPhone);
+
+            if (!customerResult.Success)
+            {
+                return new ApiResponse<AppointmentResDto?>
+                {
+                    Success = false,
+                    Message = customerResult.Message,
+                    Data = null
+                };
+            }
+
+            // VALIDATE SERVICE
+            var service = await _context.Services
+                .FirstOrDefaultAsync(s => s.ServiceId == request.ServiceId && s.SalonId == salonId && s.IsActive);
+
+            if (service == null)
+            {
+                return new ApiResponse<AppointmentResDto?>
+                {
+                    Success = false,
+                    Message = "Service not found or inactive.",
+                    Data = null
+                };
+            }
+
+            // VALIDATE STAFF
+            var staff = await _context.StaffMembers
+                .FirstOrDefaultAsync(s => s.StaffId == request.StaffId && s.SalonId == salonId && s.IsActive);
+
+            if (staff == null)
+            {
+                return new ApiResponse<AppointmentResDto?>
+                {
+                    Success = false,
+                    Message = "Staff member not found or inactive.",
+                    Data = null
+                };
+            }
+
+            if (!IsValidDateTime(request.AppointmentDate, request.AppointmentTime))
+            {
+                return new ApiResponse<AppointmentResDto?>
+                {
+                    Success = false,
+                    Message = "Invalid appointment date or time.",
+                    Data = null
+                };
+            }
+
+            if (request.Amount <= 0 || service.DurationMinutes <= 0)
+            {
+                return new ApiResponse<AppointmentResDto?>
+                {
+                    Success = false,
+                    Message = "Invalid appointment amount or service duration.",
+                    Data = null
+                };
+            }
+
+            // CHECK STAFF AVAILABILITY
+            bool isAvailable = await IsStaffAvailableAsync(salonId, staff.StaffId, request.AppointmentDate, request.AppointmentTime, service.DurationMinutes, id);
+
+            if (!isAvailable)
+            {
+                return new ApiResponse<AppointmentResDto?>
+                {
+                    Success = false,
+                    Message = "Staff already has an appointment during this time.",
+                    Data = null
+                };
+            }
+
+            appointment.CustomerId = request.CustomerId;
+            appointment.CustomerName = customerResult.Name!;
+            appointment.CustomerPhone = customerResult.Phone!;
+            appointment.ServiceId = service.ServiceId;
+            appointment.StaffId = staff.StaffId;
+            appointment.AppointmentDate = request.AppointmentDate.Date;
+            appointment.AppointmentTime = request.AppointmentTime;
+            appointment.Amount = request.Amount;
+            appointment.Notes = request.Notes?.Trim();
+
+            await _context.SaveChangesAsync();
+
+            appointment.Service = service;
+            appointment.Staff = staff;
+
+            return new ApiResponse<AppointmentResDto?>
+            {
+                Success = true,
+                Message = "Appointment updated successfully.",
+                Data = MapAppointment(appointment)
+            };
+        }
+
+        // UPDATE APPOINTMENT STATUS
+        public async Task<ApiResponse<bool>> UpdateStatusAsync(int id, string status)
+        {
+            int salonId = await GetSalonIdAsync();
+
+            if (!IsValidStatus(status))
+            {
+                return new ApiResponse<bool>
+                {
+                    Success = false,
+                    Message = "Invalid appointment status.",
+                    Data = false
+                };
+            }
+
+            var appointment = await _context.Appointments
+                .FirstOrDefaultAsync(a => a.AppointmentId == id && a.SalonId == salonId);
+
+            if (appointment == null)
+            {
+                return new ApiResponse<bool>
+                {
+                    Success = false,
+                    Message = "Appointment not found.",
+                    Data = false
+                };
+            }
+
+            if (appointment.Status == "Cancelled" || appointment.Status == "Completed")
+            {
+                return new ApiResponse<bool>
+                {
+                    Success = false,
+                    Message = "Completed or cancelled appointments cannot change status.",
+                    Data = false
+                };
+            }
+
+            appointment.Status = ValidStatuses.First(s => s.Equals(status, StringComparison.OrdinalIgnoreCase));
+
+            await _context.SaveChangesAsync();
+
+            return new ApiResponse<bool>
+            {
+                Success = true,
+                Message = "Appointment status updated successfully.",
+                Data = true
+            };
+        }
+
+
+        // CANCEL APPOINTMENT
+        public async Task<ApiResponse<bool>> CancelAsync(int id)
+        {
+            int salonId = await GetSalonIdAsync();
+
+            var appointment = await _context.Appointments
+                .FirstOrDefaultAsync(a => a.AppointmentId == id && a.SalonId == salonId);
+
+            if (appointment == null)
+            {
+                return new ApiResponse<bool>
+                {
+                    Success = false,
+                    Message = "Appointment not found.",
+                    Data = false
+                };
+            }
+
+            if (appointment.Status == "Completed")
+            {
+                return new ApiResponse<bool>
+                {
+                    Success = false,
+                    Message = "Completed appointments cannot be cancelled.",
+                    Data = false
+                };
+            }
+
+            if (appointment.Status == "Cancelled")
+            {
+                return new ApiResponse<bool>
+                {
+                    Success = false,
+                    Message = "Appointment is already cancelled.",
+                    Data = false
+                };
+            }
+
+            appointment.Status = "Cancelled";
+
+            await _context.SaveChangesAsync();
+
+            return new ApiResponse<bool>
+            {
+                Success = true,
+                Message = "Appointment cancelled successfully.",
+                Data = true
+            };
+        }
+
+
+        // GET AND VALIDATE CUSTOMER DETAILS
+        private async Task<(bool Success, string Message, string? Name, string? Phone)> GetCustomerDetailsAsync(int salonId, int? customerId, string? customerName, string? customerPhone)
+        {
+            if (customerId.HasValue)
+            {
+                var customer = await _context.Customers
+                    .FirstOrDefaultAsync(c => c.CustomerId == customerId.Value && c.SalonId == salonId && c.IsActive);
+
+                if (customer == null)
+                {
+                    return (false, "Customer not found or inactive.", null, null);
+                }
+
+                return (true, "Customer validated.", customer.CustomerName, customer.Phone);
+            }
+
+            if (string.IsNullOrWhiteSpace(customerName) || string.IsNullOrWhiteSpace(customerPhone))
+            {
+                return (false, "Customer name and phone number are required.", null, null);
+            }
+
+            string phone = customerPhone.Trim();
+
+            if (phone.Length > 15)
+            {
+                return (false, "Customer phone number cannot exceed 15 characters.", null, null);
+            }
+
+            if (customerName.Trim().Length > 150)
+            {
+                return (false, "Customer name cannot exceed 150 characters.", null, null);
+            }
+
+            return (true, "Customer details validated.", customerName.Trim(), phone);
+        }
+
+        // CHECK STAFF APPOINTMENT OVERLAP
+        private async Task<bool> IsStaffAvailableAsync(int salonId, int staffId, DateTime appointmentDate, TimeSpan appointmentTime, int durationMinutes, int? excludeAppointmentId = null)
+        {
+            DateTime newStart = appointmentDate.Date + appointmentTime;
+
+            DateTime newEnd = newStart.AddMinutes(durationMinutes);
+
+            if (newEnd.Date != appointmentDate.Date)
+                return false;
+
+            var existingAppointments = await _context.Appointments
+                .AsNoTracking()
+                .Include(a => a.Service)
+                .Where(a => a.SalonId == salonId
+                      && a.StaffId == staffId
+                      && a.AppointmentDate >= appointmentDate.Date
+                      && a.AppointmentDate < appointmentDate.Date.AddDays(1)
+                      && a.Status != "Cancelled"
+                      && (!excludeAppointmentId.HasValue || a.AppointmentId != excludeAppointmentId.Value))
+                .ToListAsync();
+
+
+            foreach (var existing in existingAppointments)
+            {
+                DateTime existingStart = existing.AppointmentDate.Date + existing.AppointmentTime;
+
+                DateTime existingEnd = existingStart.AddMinutes(existing.Service.DurationMinutes);
+
+                bool overlaps = newStart < existingEnd && existingStart < newEnd;
+
+                if (overlaps)
+                    return false;
+            }
+
+            return true;
+        }
+
+
+        // VALIDATE DATE AND TIME
+        private static bool IsValidDateTime(DateTime date, TimeSpan time)
+        {
+            return date != default && time >= TimeSpan.Zero && time < TimeSpan.FromDays(1);
+        }
+
+        // VALIDATE STATUS
+        private static bool IsValidStatus(string? status)
+        {
+            return !string.IsNullOrWhiteSpace(status) && ValidStatuses.Any(s => s.Equals(status.Trim(), StringComparison.OrdinalIgnoreCase));
+        }
+
+
+        // MAP ENTITY TO RESPONSE DTO
+        private static AppointmentResDto MapAppointment(Appointment appointment)
+        {
+            return new AppointmentResDto
+            {
+                AppointmentId = appointment.AppointmentId,
+                CustomerId = appointment.CustomerId,
+                CustomerName = appointment.CustomerName,
+                CustomerPhone = appointment.CustomerPhone,
+                ServiceId = appointment.ServiceId,
+                ServiceName = appointment.Service.ServiceName,
+                StaffId = appointment.StaffId,
+                StaffName = appointment.Staff.FullName,
+                AppointmentDate = appointment.AppointmentDate,
+                AppointmentTime = appointment.AppointmentTime,
+                Amount = appointment.Amount,
+                Status = appointment.Status,
+                Notes = appointment.Notes,
+                CreatedAt = appointment.CreatedAt
+            };
+        }
     }
 }

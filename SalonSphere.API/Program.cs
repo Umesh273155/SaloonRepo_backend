@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using SalonSphere.Application.DTOs;
 using SalonSphere.Application.Interfaces;
+using SalonSphere.Core.Entities;
 using SalonSphere.Infrastructure;
 using SalonSphere.Infrastructure.Services;
 using System.Text;
@@ -34,6 +35,7 @@ builder.Services.AddScoped<ICommonService, CommonService>();
 builder.Services.AddScoped<IStaffService, StaffService>();
 builder.Services.AddScoped<IAppointmentService, AppointmentService>();
 
+builder.Services.AddScoped<ICustomerService, CustomerService>();
 
 // Email Configuration
 builder.Services.Configure<EmailSettings>(builder.Configuration.GetSection("EmailSettings"));

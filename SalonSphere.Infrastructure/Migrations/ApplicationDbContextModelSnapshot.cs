@@ -38,6 +38,9 @@ namespace SalonSphere.Infrastructure.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime(6)");
 
+                    b.Property<int?>("CustomerId")
+                        .HasColumnType("int");
+
                     b.Property<string>("CustomerName")
                         .IsRequired()
                         .HasMaxLength(150)
@@ -69,6 +72,8 @@ namespace SalonSphere.Infrastructure.Migrations
                         .HasDefaultValue("Pending");
 
                     b.HasKey("AppointmentId");
+
+                    b.HasIndex("CustomerId");
 
                     b.HasIndex("ServiceId");
 
@@ -119,7 +124,56 @@ namespace SalonSphere.Infrastructure.Migrations
                     b.HasIndex("SalonId")
                         .IsUnique();
 
-                    b.ToTable("AppointmentPreferences");
+                    b.ToTable("AppointmentPreferences", (string)null);
+                });
+
+            modelBuilder.Entity("SalonSphere.Core.Entities.Customer", b =>
+                {
+                    b.Property<int>("CustomerId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("CustomerName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<string>("CustomerType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasDefaultValue("New");
+
+                    b.Property<string>("Email")
+                        .HasMaxLength(150)
+                        .HasColumnType("varchar(150)");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(true);
+
+                    b.Property<string>("Phone")
+                        .IsRequired()
+                        .HasMaxLength(15)
+                        .HasColumnType("varchar(15)");
+
+                    b.Property<int>("SalonId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.HasKey("CustomerId");
+
+                    b.HasIndex("SalonId", "Phone")
+                        .IsUnique();
+
+                    b.ToTable("Customers", (string)null);
                 });
 
             modelBuilder.Entity("SalonSphere.Core.Entities.Designation", b =>
@@ -228,7 +282,7 @@ namespace SalonSphere.Infrastructure.Migrations
 
                     b.HasIndex("UserId");
 
-                    b.ToTable("EmailOtps");
+                    b.ToTable("EmailOtps", (string)null);
                 });
 
             modelBuilder.Entity("SalonSphere.Core.Entities.PasswordResetToken", b =>
@@ -261,7 +315,7 @@ namespace SalonSphere.Infrastructure.Migrations
 
                     b.HasIndex("UserId", "IsUsed");
 
-                    b.ToTable("PasswordResetTokens");
+                    b.ToTable("PasswordResetTokens", (string)null);
                 });
 
             modelBuilder.Entity("SalonSphere.Core.Entities.Role", b =>
@@ -284,7 +338,7 @@ namespace SalonSphere.Infrastructure.Migrations
                     b.HasIndex("RoleName")
                         .IsUnique();
 
-                    b.ToTable("Roles");
+                    b.ToTable("Roles", (string)null);
 
                     b.HasData(
                         new
@@ -373,7 +427,7 @@ namespace SalonSphere.Infrastructure.Migrations
 
                     b.HasKey("SalonId");
 
-                    b.ToTable("Salons");
+                    b.ToTable("Salons", (string)null);
                 });
 
             modelBuilder.Entity("SalonSphere.Core.Entities.SalonBusinessHour", b =>
@@ -402,7 +456,7 @@ namespace SalonSphere.Infrastructure.Migrations
 
                     b.HasIndex("SalonId");
 
-                    b.ToTable("SalonBusinessHours");
+                    b.ToTable("SalonBusinessHours", (string)null);
                 });
 
             modelBuilder.Entity("SalonSphere.Core.Entities.SalonNotificationPreference", b =>
@@ -434,7 +488,7 @@ namespace SalonSphere.Infrastructure.Migrations
                     b.HasIndex("SalonId")
                         .IsUnique();
 
-                    b.ToTable("SalonNotificationPreferences");
+                    b.ToTable("SalonNotificationPreferences", (string)null);
                 });
 
             modelBuilder.Entity("SalonSphere.Core.Entities.Service", b =>
@@ -688,11 +742,16 @@ namespace SalonSphere.Infrastructure.Migrations
 
                     b.HasIndex("SalonId");
 
-                    b.ToTable("Users");
+                    b.ToTable("Users", (string)null);
                 });
 
             modelBuilder.Entity("SalonSphere.Core.Entities.Appointment", b =>
                 {
+                    b.HasOne("SalonSphere.Core.Entities.Customer", "Customer")
+                        .WithMany("Appointments")
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("SalonSphere.Core.Entities.Salon", "Salon")
                         .WithMany()
                         .HasForeignKey("SalonId")
@@ -711,6 +770,8 @@ namespace SalonSphere.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.Navigation("Customer");
+
                     b.Navigation("Salon");
 
                     b.Navigation("Service");
@@ -724,6 +785,17 @@ namespace SalonSphere.Infrastructure.Migrations
                         .WithOne("AppointmentPreference")
                         .HasForeignKey("SalonSphere.Core.Entities.AppointmentPreference", "SalonId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Salon");
+                });
+
+            modelBuilder.Entity("SalonSphere.Core.Entities.Customer", b =>
+                {
+                    b.HasOne("SalonSphere.Core.Entities.Salon", "Salon")
+                        .WithMany()
+                        .HasForeignKey("SalonId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("Salon");
@@ -825,6 +897,11 @@ namespace SalonSphere.Infrastructure.Migrations
                     b.Navigation("Role");
 
                     b.Navigation("Salon");
+                });
+
+            modelBuilder.Entity("SalonSphere.Core.Entities.Customer", b =>
+                {
+                    b.Navigation("Appointments");
                 });
 
             modelBuilder.Entity("SalonSphere.Core.Entities.Designation", b =>

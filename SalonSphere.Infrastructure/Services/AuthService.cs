@@ -472,8 +472,9 @@ namespace SalonSphere.Infrastructure.Services
 
                 return true;
             }
-            catch
+            catch(Exception ex)
             {
+                Console.WriteLine($"OTP Error: {ex}");
                 return false;
             }
         }

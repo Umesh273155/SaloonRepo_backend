@@ -1,6 +1,7 @@
 ﻿
 using Microsoft.EntityFrameworkCore;
 using SalonSphere.Core.Entities;
+
 using User = SalonSphere.Core.Entities.User;
 
 
@@ -25,6 +26,7 @@ namespace SalonSphere.Infrastructure.Data
         public DbSet<ServiceCategory> ServiceCategories => Set<ServiceCategory>();
         public DbSet<Staff> StaffMembers => Set<Staff>();
         public DbSet<Designation> Designations { get; set; }
+        public DbSet<Customer> Customers { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {

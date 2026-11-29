@@ -1,6 +1,7 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using SalonSphere.Core.Entities;
+
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -27,9 +28,15 @@ namespace SalonSphere.Infrastructure.Data.Configurations
 
             builder.Property(s => s.CreatedAt).IsRequired().ValueGeneratedNever();
 
+   
+           // builder.HasOne(a => a.Customer).WithMany(c => c.Appointments).HasForeignKey(a => a.CustomerId).OnDelete(DeleteBehavior.Restrict);
+
+            builder.HasOne(a => a.Customer).WithMany(c => c.Appointments).HasForeignKey(a => a.CustomerId).OnDelete(DeleteBehavior.SetNull);
+
             builder.HasOne(a => a.Salon).WithMany().HasForeignKey(a => a.SalonId).OnDelete(DeleteBehavior.Restrict);
 
             builder.HasOne(a => a.Service).WithMany().HasForeignKey(a => a.ServiceId).OnDelete(DeleteBehavior.Restrict);
+
 
             builder.HasOne(a => a.Staff).WithMany().HasForeignKey(a => a.StaffId).OnDelete(DeleteBehavior.Restrict);
             builder.HasIndex(a => new
