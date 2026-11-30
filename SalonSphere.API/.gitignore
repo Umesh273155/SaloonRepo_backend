@@ -1,1 +1,13 @@
-/bin
+# Build output
+[Bb]in/
+[Oo]bj/
+
+# Visual Studio cache/settings
+.vs/
+*.user
+*.suo
+
+# Optional extras
+[Dd]ebug/
+[Rr]elease/
+*.log
