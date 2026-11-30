@@ -21,14 +21,16 @@ namespace SalonSphere.Infrastructure.Services
         private readonly ApplicationDbContext _context;
         private readonly IConfiguration _config;
         private readonly EmailOtpSettings _otpSettings;
+        private readonly SalonSettings _salonSettings;
         private readonly IEmailService _emailService;
 
-        public AuthService(ApplicationDbContext context,IConfiguration config,IEmailService emailService,IOptions<EmailOtpSettings> otpSettings)
+        public AuthService(ApplicationDbContext context, IConfiguration config, IEmailService emailService, IOptions<EmailOtpSettings> otpSettings, IOptions<SalonSettings> salonSettings)
         {
             _context = context;
             _config = config;
             _emailService = emailService;
             _otpSettings = otpSettings.Value;
+            _salonSettings = salonSettings.Value;
         }
 
         // ==========================================
@@ -236,77 +238,287 @@ namespace SalonSphere.Infrastructure.Services
 
         public async Task<ApiResponse<object?>> ForgotPasswordAsync(ForgotPasswordReqDto request)
         {
-            string email = request.Email.Trim().ToLowerInvariant();
+            const string responseMessage = "If your email is registered, a password reset link will be sent.";
 
-            var user = await _context.Users.FirstOrDefaultAsync(x => x.Email == email);
-
-            // Do not reveal whether the email exists
-            if (user == null)
+            try
             {
+                // 1. Normalize email
+                string email = request.Email.Trim().ToLowerInvariant();
+
+                var user = await _context.Users.FirstOrDefaultAsync(x => x.Email == email);
+
+                // Do not reveal whether email exists
+                if (user == null)
+                {
+                    return new ApiResponse<object?>
+                    {
+                        Success = true,
+                        Message = responseMessage,
+                        Data = null
+                    };
+                }
+
+                // 2. Get salon name from database
+                string salonName = await _context.Salons
+                    .Where(x => x.SalonId == user.SalonId)
+                    .Select(x => x.SalonName)
+                    .FirstOrDefaultAsync() ?? _salonSettings.SalonName;
+
+                // 3. Invalidate previous active reset tokens
+                var previousTokens = await _context.PasswordResetTokens
+                    .Where(x => x.UserId == user.UserId && !x.IsUsed)
+                    .ToListAsync();
+
+                foreach (var previous in previousTokens)
+                {
+                    previous.IsUsed = true;
+                }
+
+                // 4. Generate secure random token
+                string token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+                    .Replace("+", "-")
+                    .Replace("/", "_")
+                    .TrimEnd('=');
+
+                // 5. Store only SHA256 hash
+                string tokenHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+
+                var resetToken = new PasswordResetToken
+                {
+                    UserId = user.UserId,
+                    TokenHash = tokenHash,
+                    ExpiresAt = DateTime.UtcNow.AddMinutes(15),
+                    IsUsed = false,
+                    CreatedAt = DateTime.UtcNow
+                };
+
+                _context.PasswordResetTokens.Add(resetToken);
+
+                await _context.SaveChangesAsync();
+
+                // 6. Get frontend URL
+                string frontendUrl = _config["AppSettings:FrontendBaseUrl"]?? throw new InvalidOperationException("AppSettings:FrontendBaseUrl is not configured.");
+
+                string resetLink = $"{frontendUrl.TrimEnd('/')}/reset-password?token={Uri.EscapeDataString(token)}";
+
+                // 7. Encode dynamic HTML values
+                string safeName = WebUtility.HtmlEncode(user.FullName);
+                string safeSalonName = WebUtility.HtmlEncode(salonName);
+                string safePlatformName = WebUtility.HtmlEncode(_salonSettings.ShortSalonName);
+                string safeResetLink = WebUtility.HtmlEncode(resetLink);
+
+                // 8. Professional password reset email
+                string htmlMessage = $@"
+                    <!DOCTYPE html>
+                    <html>
+                    <head>
+                        <meta charset='UTF-8'>
+                        <meta name='viewport' content='width=device-width, initial-scale=1.0'>
+                        <title>Password Reset</title>
+                    </head>
+
+                    <body style='margin:0; padding:0; background-color:#f4f5f7;
+                                 font-family:Arial, Helvetica, sans-serif;'>
+
+                        <table width='100%' cellpadding='0' cellspacing='0'
+                               style='background-color:#f4f5f7; padding:35px 15px;'>
+
+                            <tr>
+                                <td align='center'>
+
+                                    <table width='100%' cellpadding='0' cellspacing='0'
+                                           style='max-width:550px; background-color:#ffffff;
+                                                  border-radius:12px; overflow:hidden;'>
+
+                                        <!-- Header -->
+                                        <tr>
+                                            <td align='center'
+                                                style='background-color:#29243d; padding:30px 20px;'>
+
+                                                <h1 style='margin:0; color:#ffffff;
+                                                           font-size:25px;'>
+                                                    {safeSalonName}
+                                                </h1>
+
+                                                <p style='margin:8px 0 0; color:#d8d3e8;
+                                                          font-size:13px;'>
+                                                    Account Security
+                                                </p>
+
+                                            </td>
+                                        </tr>
+
+                                        <!-- Main Content -->
+                                        <tr>
+                                            <td style='padding:35px 30px;'>
+
+                                                <h2 style='margin:0 0 18px; color:#29243d;
+                                                           font-size:22px;'>
+                                                    Reset Your Password
+                                                </h2>
+
+                                                <p style='color:#555555; font-size:15px;
+                                                          line-height:1.7;'>
+                                                    Hello <strong>{safeName}</strong>,
+                                                </p>
+
+                                                <p style='color:#555555; font-size:15px;
+                                                          line-height:1.7;'>
+                                                    We received a request to reset the password
+                                                    associated with your
+                                                    <strong>{safeSalonName}</strong> account.
+                                                </p>
+
+                                                <p style='color:#555555; font-size:15px;
+                                                          line-height:1.7;'>
+                                                    Click the button below to create a new password.
+                                                </p>
+
+                                                <!-- Reset Button -->
+                                                <table width='100%' cellpadding='0' cellspacing='0'
+                                                       style='margin:30px 0;'>
+                                                    <tr>
+                                                        <td align='center'>
+
+                                                            <a href='{safeResetLink}'
+                                                               target='_blank'
+                                                               style='display:inline-block;
+                                                                      background-color:#29243d;
+                                                                      color:#ffffff;
+                                                                      padding:15px 35px;
+                                                                      font-size:15px;
+                                                                      font-weight:bold;
+                                                                      text-decoration:none;
+                                                                      border-radius:7px;'>
+                                                                Reset My Password
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+
+                                                <!-- Expiry Notice -->
+                                                <table width='100%' cellpadding='0' cellspacing='0'
+                                                       style='margin:20px 0;'>
+                                                    <tr>
+                                                        <td style='background-color:#f5f3fa;
+                                                                   border-left:4px solid #8b7cc3;
+                                                                   padding:15px;'>
+
+                                                            <p style='margin:0; color:#51466f;
+                                                                      font-size:13px;
+                                                                      line-height:1.6;'>
+                                                                <strong>Link Expiration:</strong>
+                                                                This password reset link is valid
+                                                                for <strong>15 minutes</strong>
+                                                                only.
+                                                            </p>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+
+                                                <p style='color:#777777; font-size:13px;
+                                                          line-height:1.7;'>
+                                                    If the button does not work, copy and paste
+                                                    the following link into your browser:
+                                                </p>
+
+                                                <p style='font-size:12px; line-height:1.6;
+                                                          word-break:break-all;'>
+                                                    <a href='{safeResetLink}'
+                                                       style='color:#6554a4;'>
+                                                        {safeResetLink}
+                                                    </a>
+                                                </p>
+
+                                                <!-- Security Notice -->
+                                                <table width='100%' cellpadding='0' cellspacing='0'
+                                                       style='margin-top:22px;'>
+                                                    <tr>
+                                                        <td style='background-color:#fff8e8;
+                                                                   border-left:4px solid #e5a52e;
+                                                                   padding:15px;'>
+
+                                                            <p style='margin:0; color:#795b20;
+                                                                      font-size:13px;
+                                                                      line-height:1.6;'>
+                                                                <strong>Security Notice:</strong>
+                                                                If you did not request a password
+                                                                reset, please ignore this email.
+                                                                Your existing password will remain
+                                                                unchanged.
+                                                            </p>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+
+                                                <p style='margin-top:28px; color:#555555;
+                                                          font-size:14px; line-height:1.6;'>
+                                                    Best Regards,<br>
+                                                    <strong>{safeSalonName} Team</strong>
+                                                </p>
+
+                                            </td>
+                                        </tr>
+
+                                        <!-- Footer -->
+                                        <tr>
+                                            <td align='center'
+                                                style='background-color:#f8f8fa;
+                                                       padding:20px;'>
+
+                                                <p style='margin:0; color:#888888;
+                                                          font-size:12px;'>
+                                                    Powered by
+                                                    <strong style='color:#29243d;'>
+                                                        {safePlatformName}
+                                                    </strong>
+                                                </p>
+
+                                                <p style='margin:8px 0 0; color:#aaaaaa;
+                                                          font-size:11px;'>
+                                                    This is an automated email.
+                                                    Please do not reply.
+                                                </p>
+
+                                            </td>
+                                        </tr>
+
+                                    </table>
+
+                                </td>
+                            </tr>
+                        </table>
+
+                    </body>
+                    </html>";
+
+                // 9. Send email
+                string subject = $"{salonName} - Password Reset";
+
+                await _emailService.SendEmailAsync(user.Email,subject,htmlMessage);
+
                 return new ApiResponse<object?>
                 {
                     Success = true,
-                    Message = "If your email is registered, a password reset link will be sent.",
+                    Message = responseMessage,
                     Data = null
                 };
             }
-
-            // Invalidate previous active reset tokens
-            var previousTokens = await _context.PasswordResetTokens.Where(x => x.UserId == user.UserId && !x.IsUsed).ToListAsync();
-
-            foreach (var previous in previousTokens)
+            catch (Exception ex)
             {
-                previous.IsUsed = true;
+                Console.WriteLine($"Forgot Password Error: {ex}");
+
+                // Keep the response generic
+                return new ApiResponse<object?>
+                {
+                    Success = true,
+                    Message = responseMessage,
+                    Data = null
+                };
             }
-
-            // Generate a secure random token
-            string token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).Replace("+", "-").Replace("/", "_").TrimEnd('=');
-
-            // Store only SHA256 hash in database
-            string tokenHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
-
-            var resetToken = new PasswordResetToken
-            {
-                UserId = user.UserId,
-                TokenHash = tokenHash,
-                ExpiresAt = DateTime.UtcNow.AddMinutes(15),
-                IsUsed = false,
-                CreatedAt = DateTime.UtcNow
-            };
-
-            _context.PasswordResetTokens.Add(resetToken);
-
-            await _context.SaveChangesAsync();
-
-            // Read frontend URL from configuration
-            string frontendUrl = _config["AppSettings:FrontendBaseUrl"] ?? throw new InvalidOperationException("Frontend:BaseUrl is not configured.");
-
-            string resetLink = $"{frontendUrl.TrimEnd('/')}/reset-password?token={Uri.EscapeDataString(token)}";
-
-            string safeName = WebUtility.HtmlEncode(user.FullName);
-
-            string htmlMessage = $@"
-                                    <div style='font-family:Arial;padding:20px;'>
-                                        <h2>SalonSphere - Password Reset</h2>
-                                        <p>Hello {safeName},</p>
-                                        <p>Click the button below to reset your password.</p>
-                                        <a href='{resetLink}'
-                                           style='background:#7c3aed;color:white;padding:12px 20px;
-                                                  text-decoration:none;border-radius:5px;'>
-                                            Reset Password
-                                        </a>
-                                        <p>This link expires in 15 minutes.</p>
-                                        <p>If you did not request this, please ignore this email.</p>
-                                    </div>";
-
-            await _emailService.SendEmailAsync(user.Email,"SalonSphere - Password Reset",htmlMessage);
-
-            return new ApiResponse<object?>
-            {
-                Success = true,
-                Message = "If your email is registered, a password reset link will be sent.",
-                Data = null
-            };
         }
 
 
@@ -316,7 +528,7 @@ namespace SalonSphere.Infrastructure.Services
 
             var resetToken = await _context.PasswordResetTokens.Include(x => x.User).FirstOrDefaultAsync(x => x.TokenHash == tokenHash);
 
-            if (resetToken == null || resetToken.IsUsed ||resetToken.ExpiresAt <= DateTime.UtcNow)
+            if (resetToken == null || resetToken.IsUsed || resetToken.ExpiresAt <= DateTime.UtcNow)
             {
                 return new ApiResponse<object?>
                 {
@@ -359,7 +571,7 @@ namespace SalonSphere.Infrastructure.Services
         // CHANGE PASSWORD
         // ==========================================
 
-        public async Task<ApiResponse<object?>> ChangePasswordAsync(int userId,ChangePasswordReqDto request)
+        public async Task<ApiResponse<object?>> ChangePasswordAsync(int userId, ChangePasswordReqDto request)
         {
             var user = await _context.Users.FirstOrDefaultAsync(u => u.UserId == userId);
 
@@ -374,7 +586,7 @@ namespace SalonSphere.Infrastructure.Services
             }
 
             // Verify current password
-            if (!VerifyPassword(request.CurrentPassword,user.PasswordHash))
+            if (!VerifyPassword(request.CurrentPassword, user.PasswordHash))
             {
                 return new ApiResponse<object?>
                 {
@@ -416,27 +628,26 @@ namespace SalonSphere.Infrastructure.Services
         {
             try
             {
-                // Mark previous active OTPs as used
-                var previousOtps = await _context.EmailOtps
-                    .Where(x => x.UserId == user.UserId && !x.IsUsed)
-                    .ToListAsync();
+                // 1. Get salon name from database
+                string salonName = await _context.Salons.Where(x => x.SalonId == user.SalonId).Select(x => x.SalonName).FirstOrDefaultAsync() ?? _salonSettings.SalonName;
+
+                // 2. Mark previous active OTPs as used
+                var previousOtps = await _context.EmailOtps.Where(x => x.UserId == user.UserId && !x.IsUsed).ToListAsync();
 
                 foreach (var previousOtp in previousOtps)
                 {
                     previousOtp.IsUsed = true;
                 }
 
-                // Generate secure 6-digit OTP
+                // 3. Generate secure 6-digit OTP
                 string otp = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
 
+                // 4. Create OTP record
                 var emailOtp = new EmailOtp
                 {
                     UserId = user.UserId,
-
-                    OtpHash = HashOtp(user.UserId,user.Email,otp),
-
+                    OtpHash = HashOtp(user.UserId, user.Email, otp),
                     ExpiresAt = DateTime.UtcNow.AddMinutes(_otpSettings.ExpiryMinutes),
-
                     Attempts = 0,
                     IsUsed = false,
                     CreatedAt = DateTime.UtcNow
@@ -446,44 +657,204 @@ namespace SalonSphere.Infrastructure.Services
 
                 await _context.SaveChangesAsync();
 
-                // Prepare email
+                // 5. Encode dynamic values for HTML
                 string safeName = WebUtility.HtmlEncode(user.FullName);
+                string safeSalonName = WebUtility.HtmlEncode(salonName);
+                string safePlatformName = WebUtility.HtmlEncode(_salonSettings.ShortSalonName);
 
+                int expiryMinutes = _otpSettings.ExpiryMinutes;
+
+                // 6. Professional HTML email template
                 string htmlMessage = $@"
-                    <div style='font-family:Arial;padding:20px;'>
-                        <h2>Welcome to SalonSphere!</h2>
+                        <!DOCTYPE html>
+                        <html>
+                        <head>
+                        <meta charset='UTF-8'>
+                        <meta name='viewport' content='width=device-width, initial-scale=1.0'>
+                        <title>Email Verification</title>
+                        </head>
 
-                        <p>Hello {safeName},</p>
+                        <body style='margin:0; padding:0; background-color:#f4f5f7;
+                                    font-family:Arial, Helvetica, sans-serif;'>
 
-                        <p>Your email verification OTP is:</p>
+                        <table width='100%' cellpadding='0' cellspacing='0'
+                                style='background-color:#f4f5f7; padding:35px 15px;'>
 
-                        <h1 style='letter-spacing:8px;'>{otp}</h1>
+                            <tr>
+                                <td align='center'>
 
-                        <p>This OTP is valid for
-                        {_otpSettings.ExpiryMinutes} minutes.</p>
+                                    <table width='100%' cellpadding='0' cellspacing='0'
+                                            style='max-width:550px; background-color:#ffffff;
+                                                    border-radius:12px; overflow:hidden;'>
 
-                        <p>Please do not share this OTP with anyone.</p>
+                                        <!-- Header -->
+                                        <tr>
+                                            <td align='center'
+                                                style='background-color:#29243d; padding:30px 20px;'>
 
-                        <p>Thank you,<br/>SalonSphere Team</p>
-                    </div>";
+                                                <h1 style='margin:0; color:#ffffff;
+                                                            font-size:25px;'>
+                                                    {safeSalonName}
+                                                </h1>
 
-                // Send email
-                await _emailService.SendEmailAsync(user.Email,"SalonSphere - Email Verification OTP",htmlMessage);
+                                                <p style='margin:8px 0 0; color:#d8d3e8;
+                                                            font-size:13px;'>
+                                                    Email Verification
+                                                </p>
+
+                                            </td>
+                                        </tr>
+
+                                        <!-- Main Content -->
+                                        <tr>
+                                            <td style='padding:35px 30px;'>
+
+                                                <h2 style='margin:0 0 18px; color:#29243d;
+                                                            font-size:22px;'>
+                                                    Verify Your Email Address
+                                                </h2>
+
+                                                <p style='color:#555555; font-size:15px;
+                                                            line-height:1.7; margin:0 0 15px;'>
+                                                    Hello <strong>{safeName}</strong>,
+                                                </p>
+
+                                                <p style='color:#555555; font-size:15px;
+                                                            line-height:1.7;'>
+                                                    Thank you for registering with
+                                                    <strong>{safeSalonName}</strong>.
+                                                    Please use the verification code below
+                                                    to verify your email address.
+                                                </p>
+
+                                                <!-- OTP Box -->
+                                                <table width='100%' cellpadding='0' cellspacing='0'
+                                                        style='margin:25px 0;'>
+                                                    <tr>
+                                                        <td align='center'
+                                                            style='background-color:#f5f3fa;
+                                                                    border:1px dashed #8b7cc3;
+                                                                    border-radius:10px;
+                                                                    padding:25px 15px;'>
+
+                                                            <p style='margin:0 0 12px;
+                                                                        color:#777777;
+                                                                        font-size:12px;
+                                                                        text-transform:uppercase;
+                                                                        letter-spacing:2px;'>
+                                                                Your Verification Code
+                                                            </p>
+
+                                                            <h1 style='margin:0;
+                                                                        color:#29243d;
+                                                                        font-size:36px;
+                                                                        letter-spacing:10px;'>
+                                                                {otp}
+                                                            </h1>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+
+                                                <p style='color:#555555; font-size:14px;
+                                                            line-height:1.6;'>
+                                                    This verification code will expire in
+                                                    <strong>{expiryMinutes} minutes</strong>.
+                                                </p>
+
+                                                <!-- Security Notice -->
+                                                <table width='100%' cellpadding='0' cellspacing='0'
+                                                        style='margin-top:22px;'>
+                                                    <tr>
+                                                        <td style='background-color:#fff8e8;
+                                                                    border-left:4px solid #e5a52e;
+                                                                    padding:15px;'>
+
+                                                            <p style='margin:0; color:#795b20;
+                                                                        font-size:13px;
+                                                                        line-height:1.6;'>
+                                                                <strong>Security Notice:</strong>
+                                                                Never share this OTP with anyone.
+                                                                Our team will never ask you for
+                                                                this verification code.
+                                                            </p>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+
+                                                <p style='margin-top:28px; color:#555555;
+                                                            font-size:14px; line-height:1.6;'>
+                                                    If you did not request this verification,
+                                                    you can safely ignore this email.
+                                                </p>
+
+                                                <p style='margin-top:25px; color:#555555;
+                                                            font-size:14px; line-height:1.6;'>
+                                                    Best Regards,<br>
+                                                    <strong>{safeSalonName} Team</strong>
+                                                </p>
+
+                                            </td>
+                                        </tr>
+
+                                        <!-- Footer -->
+                                        <tr>
+                                            <td align='center'
+                                                style='background-color:#f8f8fa;
+                                                        padding:20px;'>
+
+                                                <p style='margin:0; color:#888888;
+                                                            font-size:12px;'>
+                                                    Powered by
+                                                    <strong style='color:#29243d;'>
+                                                        {safePlatformName}
+                                                    </strong>
+                                                </p>
+
+                                                <p style='margin:8px 0 0; color:#aaaaaa;
+                                                            font-size:11px;'>
+                                                    This is an automated email.
+                                                    Please do not reply.
+                                                </p>
+
+                                            </td>
+                                        </tr>
+
+                                    </table>
+
+                                </td>
+                            </tr>
+                        </table>
+
+                        </body>
+                        </html>";
+
+                // 7. Send verification email
+                string subject = $"{salonName} - Email Verification OTP";
+
+                await _emailService.SendEmailAsync(user.Email, subject, htmlMessage);
 
                 return true;
             }
-            catch(Exception ex)
+            catch (Exception ex)
             {
                 Console.WriteLine($"OTP Error: {ex}");
                 return false;
             }
         }
 
+
+
+
+
+
+
         // ==========================================
         // HASH OTP USING HMAC-SHA256
         // ==========================================
 
-        private string HashOtp(int userId,string email,string otp)
+        private string HashOtp(int userId, string email, string otp)
         {
             if (string.IsNullOrWhiteSpace(_otpSettings.SecretKey))
             {
@@ -503,7 +874,7 @@ namespace SalonSphere.Infrastructure.Services
         // VERIFY OTP HASH
         // ==========================================
 
-        private bool VerifyOtpHash(int userId,string email,string otp,string storedHash)
+        private bool VerifyOtpHash(int userId, string email, string otp, string storedHash)
         {
             try
             {
@@ -511,7 +882,7 @@ namespace SalonSphere.Infrastructure.Services
 
                 byte[] actualHash = Convert.FromHexString(HashOtp(userId, email, otp));
 
-                return CryptographicOperations.FixedTimeEquals(actualHash,expectedHash);
+                return CryptographicOperations.FixedTimeEquals(actualHash, expectedHash);
             }
             catch (FormatException)
             {
@@ -598,7 +969,7 @@ namespace SalonSphere.Infrastructure.Services
             // Increment attempts
             otpRecord.Attempts++;
 
-            bool isValid = VerifyOtpHash(user.UserId,user.Email,request.Otp,otpRecord.OtpHash);
+            bool isValid = VerifyOtpHash(user.UserId, user.Email, request.Otp, otpRecord.OtpHash);
 
             if (!isValid)
             {
@@ -692,7 +1063,7 @@ namespace SalonSphere.Infrastructure.Services
             {
                 Success = emailSent,
 
-                Message = emailSent  ? "A new OTP has been sent to your email." : "Unable to send OTP email. Please try again later.",
+                Message = emailSent ? "A new OTP has been sent to your email." : "Unable to send OTP email. Please try again later.",
                 Data = null
             };
         }
@@ -701,13 +1072,13 @@ namespace SalonSphere.Infrastructure.Services
         // GENERATE JWT TOKEN
         // ==========================================
 
-        private string GenerateJwtToken(int userId,string email,string role)
+        private string GenerateJwtToken(int userId, string email, string role)
         {
             var jwtSection = _config.GetSection("Jwt");
 
             var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSection["Key"]!));
 
-            var credentials = new SigningCredentials(key,SecurityAlgorithms.HmacSha256);
+            var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
             var expiryMinutes = Convert.ToDouble(jwtSection["ExpiryInMinutes"]);
 
@@ -737,7 +1108,7 @@ namespace SalonSphere.Infrastructure.Services
         // VERIFY PASSWORD
         // ==========================================
 
-        private bool VerifyPassword(string password,string storedHash)
+        private bool VerifyPassword(string password, string storedHash)
         {
             try
             {
@@ -752,9 +1123,9 @@ namespace SalonSphere.Infrastructure.Services
 
                 byte[] expectedHash = Convert.FromBase64String(parts[2]);
 
-                byte[] actualHash = Rfc2898DeriveBytes.Pbkdf2(password,salt,600000,HashAlgorithmName.SHA256,32);
+                byte[] actualHash = Rfc2898DeriveBytes.Pbkdf2(password, salt, 600000, HashAlgorithmName.SHA256, 32);
 
-                return CryptographicOperations.FixedTimeEquals(actualHash,expectedHash);
+                return CryptographicOperations.FixedTimeEquals(actualHash, expectedHash);
             }
             catch (FormatException)
             {
@@ -770,7 +1141,7 @@ namespace SalonSphere.Infrastructure.Services
         {
             byte[] salt = RandomNumberGenerator.GetBytes(16);
 
-            byte[] hash = Rfc2898DeriveBytes.Pbkdf2(password,salt,600000,HashAlgorithmName.SHA256,32);
+            byte[] hash = Rfc2898DeriveBytes.Pbkdf2(password, salt, 600000, HashAlgorithmName.SHA256, 32);
 
             return $"PBKDF2${Convert.ToBase64String(salt)}${Convert.ToBase64String(hash)}";
         }

@@ -1,9 +1,8 @@
 
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
-using SalonSphere.Application.DTOs;
+using SalonSphere.Application.Helper;
 using SalonSphere.Application.Interfaces;
-using SalonSphere.Core.Entities;
 using SalonSphere.Infrastructure;
 using SalonSphere.Infrastructure.Services;
 using System.Text;
@@ -42,6 +41,7 @@ builder.Services.Configure<EmailSettings>(builder.Configuration.GetSection("Emai
 
 builder.Services.Configure<EmailOtpSettings>(builder.Configuration.GetSection("OtpSettings"));
 
+builder.Services.Configure<SalonSettings>(builder.Configuration.GetSection("SalonSettings"));
 // Email Service
 builder.Services.AddScoped<IEmailService, EmailService>();
 
