@@ -1,6 +1,5 @@
-﻿
-using System.ComponentModel.DataAnnotations;
-namespace SalonSphere.Application.DTOs
+﻿using System.ComponentModel.DataAnnotations;
+namespace SalonSphere.Application.DTOs.SalonServices
 {
     public class CreateServiceReqDto
     {

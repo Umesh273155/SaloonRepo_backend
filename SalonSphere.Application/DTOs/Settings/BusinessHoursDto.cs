@@ -1,6 +1,4 @@
-﻿
-
-namespace SalonSphere.Application.DTOs
+﻿namespace SalonSphere.Application.DTOs.Settings
 {
     public class BusinessHoursDto
     {

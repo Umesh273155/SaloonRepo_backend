@@ -1,5 +1,4 @@
-﻿
-namespace SalonSphere.Application.DTOs
+﻿namespace SalonSphere.Application.DTOs.Common
 {
     public class DesignationResDto
     {

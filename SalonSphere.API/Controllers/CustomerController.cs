@@ -1,6 +1,7 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SalonSphere.Application.DTOs;
+using SalonSphere.Application.DTOs.Customers;
 using SalonSphere.Application.Interfaces;
 
 namespace SalonSphere.API.Controllers

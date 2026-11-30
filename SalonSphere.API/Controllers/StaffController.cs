@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SalonSphere.Application.DTOs;
+using SalonSphere.Application.DTOs.Staffs;
 using SalonSphere.Application.Helper;
 using SalonSphere.Application.Interfaces;
 

@@ -1,6 +1,7 @@
 ﻿using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using SalonSphere.Application.DTOs;
+using SalonSphere.Application.DTOs.Staffs;
 using SalonSphere.Application.Helper;
 using SalonSphere.Application.Interfaces;
 using SalonSphere.Core.Entities;

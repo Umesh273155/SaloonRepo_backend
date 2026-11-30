@@ -1,6 +1,7 @@
 ﻿
 
 using SalonSphere.Application.DTOs;
+using SalonSphere.Application.DTOs.Common;
 using SalonSphere.Application.Helper;
 
 namespace SalonSphere.Application.Interfaces

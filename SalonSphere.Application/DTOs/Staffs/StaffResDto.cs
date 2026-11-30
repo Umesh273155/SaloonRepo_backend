@@ -1,5 +1,4 @@
-﻿
-namespace SalonSphere.Application.DTOs
+﻿namespace SalonSphere.Application.DTOs.Staffs
 {
     public class StaffResDto
     {

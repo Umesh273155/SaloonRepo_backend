@@ -1,7 +1,6 @@
-﻿
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 
-namespace SalonSphere.Application.DTOs
+namespace SalonSphere.Application.DTOs.Auth
 {
     public class ChangePasswordReqDto
     {
