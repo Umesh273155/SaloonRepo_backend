@@ -1,8 +1,25 @@
 ﻿
+using System.ComponentModel.DataAnnotations;
 
-namespace SalonSphere.Application.DTOs.Billings
+namespace SalonSphere.Application.DTOs.Billing
 {
     public class CreatePaymentReqDto
     {
+        [Required]
+        public int AppointmentId { get; set; }
+
+        [Range(0.01, 99999999)]
+        public decimal Amount { get; set; }
+
+        [Required]
+        [StringLength(30)]
+        public string PaymentMethod { get; set; } = "Cash";
+
+        [Required]
+        [RegularExpression("^(Pending|Paid)$",ErrorMessage = "Status must be Pending or Paid.")]
+        public string Status { get; set; } = "Paid";
+
+        [StringLength(500)]
+        public string? Notes { get; set; }
     }
 }
