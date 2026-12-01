@@ -124,7 +124,7 @@ namespace SalonSphere.Infrastructure.Migrations
                     b.HasIndex("SalonId")
                         .IsUnique();
 
-                    b.ToTable("AppointmentPreferences", (string)null);
+                    b.ToTable("AppointmentPreferences");
                 });
 
             modelBuilder.Entity("SalonSphere.Core.Entities.Customer", b =>
@@ -282,7 +282,7 @@ namespace SalonSphere.Infrastructure.Migrations
 
                     b.HasIndex("UserId");
 
-                    b.ToTable("EmailOtps", (string)null);
+                    b.ToTable("EmailOtps");
                 });
 
             modelBuilder.Entity("SalonSphere.Core.Entities.PasswordResetToken", b =>
@@ -315,7 +315,103 @@ namespace SalonSphere.Infrastructure.Migrations
 
                     b.HasIndex("UserId", "IsUsed");
 
-                    b.ToTable("PasswordResetTokens", (string)null);
+                    b.ToTable("PasswordResetTokens");
+                });
+
+            modelBuilder.Entity("SalonSphere.Core.Entities.Payment", b =>
+                {
+                    b.Property<int>("PaymentId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<int>("AppointmentId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int?>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("InvoiceNumber")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("varchar(50)");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<DateTime?>("PaymentDate")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("PaymentMethod")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
+                    b.Property<int>("SalonId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)")
+                        .HasDefaultValue("Pending");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.HasKey("PaymentId");
+
+                    b.HasIndex("AppointmentId");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("SalonId", "InvoiceNumber")
+                        .IsUnique();
+
+                    b.ToTable("Payments", (string)null);
+                });
+
+            modelBuilder.Entity("SalonSphere.Core.Entities.Refund", b =>
+                {
+                    b.Property<int>("RefundId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("PaymentId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<decimal>("RefundAmount")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<DateTime>("RefundDate")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("SalonId")
+                        .HasColumnType("int");
+
+                    b.HasKey("RefundId");
+
+                    b.HasIndex("PaymentId");
+
+                    b.HasIndex("SalonId", "PaymentId");
+
+                    b.ToTable("Refunds", (string)null);
                 });
 
             modelBuilder.Entity("SalonSphere.Core.Entities.Role", b =>
@@ -338,7 +434,7 @@ namespace SalonSphere.Infrastructure.Migrations
                     b.HasIndex("RoleName")
                         .IsUnique();
 
-                    b.ToTable("Roles", (string)null);
+                    b.ToTable("Roles");
 
                     b.HasData(
                         new
@@ -427,7 +523,7 @@ namespace SalonSphere.Infrastructure.Migrations
 
                     b.HasKey("SalonId");
 
-                    b.ToTable("Salons", (string)null);
+                    b.ToTable("Salons");
                 });
 
             modelBuilder.Entity("SalonSphere.Core.Entities.SalonBusinessHour", b =>
@@ -456,7 +552,7 @@ namespace SalonSphere.Infrastructure.Migrations
 
                     b.HasIndex("SalonId");
 
-                    b.ToTable("SalonBusinessHours", (string)null);
+                    b.ToTable("SalonBusinessHours");
                 });
 
             modelBuilder.Entity("SalonSphere.Core.Entities.SalonNotificationPreference", b =>
@@ -488,7 +584,7 @@ namespace SalonSphere.Infrastructure.Migrations
                     b.HasIndex("SalonId")
                         .IsUnique();
 
-                    b.ToTable("SalonNotificationPreferences", (string)null);
+                    b.ToTable("SalonNotificationPreferences");
                 });
 
             modelBuilder.Entity("SalonSphere.Core.Entities.Service", b =>
@@ -742,7 +838,7 @@ namespace SalonSphere.Infrastructure.Migrations
 
                     b.HasIndex("SalonId");
 
-                    b.ToTable("Users", (string)null);
+                    b.ToTable("Users");
                 });
 
             modelBuilder.Entity("SalonSphere.Core.Entities.Appointment", b =>
@@ -821,6 +917,51 @@ namespace SalonSphere.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("SalonSphere.Core.Entities.Payment", b =>
+                {
+                    b.HasOne("SalonSphere.Core.Entities.Appointment", "Appointment")
+                        .WithMany()
+                        .HasForeignKey("AppointmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SalonSphere.Core.Entities.Customer", "Customer")
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("SalonSphere.Core.Entities.Salon", "Salon")
+                        .WithMany()
+                        .HasForeignKey("SalonId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Appointment");
+
+                    b.Navigation("Customer");
+
+                    b.Navigation("Salon");
+                });
+
+            modelBuilder.Entity("SalonSphere.Core.Entities.Refund", b =>
+                {
+                    b.HasOne("SalonSphere.Core.Entities.Payment", "Payment")
+                        .WithMany("Refunds")
+                        .HasForeignKey("PaymentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SalonSphere.Core.Entities.Salon", "Salon")
+                        .WithMany()
+                        .HasForeignKey("SalonId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Payment");
+
+                    b.Navigation("Salon");
                 });
 
             modelBuilder.Entity("SalonSphere.Core.Entities.SalonBusinessHour", b =>
@@ -907,6 +1048,11 @@ namespace SalonSphere.Infrastructure.Migrations
             modelBuilder.Entity("SalonSphere.Core.Entities.Designation", b =>
                 {
                     b.Navigation("StaffMembers");
+                });
+
+            modelBuilder.Entity("SalonSphere.Core.Entities.Payment", b =>
+                {
+                    b.Navigation("Refunds");
                 });
 
             modelBuilder.Entity("SalonSphere.Core.Entities.Role", b =>

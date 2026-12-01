@@ -9,7 +9,7 @@ namespace SalonSphere.API.Controllers
     [Route("api/[controller]")]
     [ApiController]
     [Authorize]
-    public class AppointmentsController : ControllerBase
+    public class AppointmentsController : ControllerBase 
     {
         private readonly IAppointmentService _appointmentService;
         public AppointmentsController(IAppointmentService appointmentService)
