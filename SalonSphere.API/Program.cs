@@ -35,15 +35,14 @@ builder.Services.AddScoped<IStaffService, StaffService>();
 builder.Services.AddScoped<IAppointmentService, AppointmentService>();
 
 builder.Services.AddScoped<ICustomerService, CustomerService>();
+builder.Services.AddScoped<IEmailService, EmailService>();
+builder.Services.AddScoped<IBillingService, BillingService>();
 
 // Email Configuration
 builder.Services.Configure<EmailSettings>(builder.Configuration.GetSection("EmailSettings"));
-
 builder.Services.Configure<EmailOtpSettings>(builder.Configuration.GetSection("OtpSettings"));
-
 builder.Services.Configure<SalonSettings>(builder.Configuration.GetSection("SalonSettings"));
-// Email Service
-builder.Services.AddScoped<IEmailService, EmailService>();
+
 
 // JWT Authentication
 builder.Services

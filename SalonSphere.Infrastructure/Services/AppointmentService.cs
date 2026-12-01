@@ -195,7 +195,7 @@ namespace SalonSphere.Infrastructure.Services
                 };
             }
 
-            if (request.Amount <= 0 || service.DurationMinutes <= 0)
+            if (request.Amount < 0 || service.DurationMinutes <= 0)
             {
                 return new ApiResponse<AppointmentResDto>
                 {

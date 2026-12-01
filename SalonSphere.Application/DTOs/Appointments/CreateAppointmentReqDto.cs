@@ -24,7 +24,7 @@ namespace SalonSphere.Application.DTOs
         [Required]
         public TimeSpan AppointmentTime { get; set; }
 
-        [Range(typeof(decimal), "0.01", "999999999")]
+        [Range(typeof(decimal), "0", "999999999")]
         public decimal Amount { get; set; }
 
         public string? Notes { get; set; }

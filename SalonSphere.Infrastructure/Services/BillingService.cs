@@ -88,7 +88,9 @@ namespace SalonSphere.Infrastructure.Services
         private static PaymentResDto MapPayment(Payment payment)
         {
             decimal totalRefunded = payment.Refunds
-                .Sum(r => r.RefundAmount);
+                .GroupBy(r => r.RefundId)
+                .Select(g => g.First().RefundAmount)
+                .Sum();
 
             return new PaymentResDto
             {
@@ -96,9 +98,11 @@ namespace SalonSphere.Infrastructure.Services
                 AppointmentId = payment.AppointmentId,
                 CustomerId = payment.CustomerId,
 
-                CustomerName = payment.Customer?.CustomerName?? payment.Appointment.CustomerName,
+                CustomerName = payment.Customer?.CustomerName
+                    ?? payment.Appointment.CustomerName,
 
-                CustomerPhone = payment.Customer?.Phone?? payment.Appointment.CustomerPhone,
+                CustomerPhone = payment.Customer?.Phone
+                    ?? payment.Appointment.CustomerPhone,
 
                 ServiceName = payment.Appointment.Service.ServiceName,
 
@@ -267,9 +271,20 @@ namespace SalonSphere.Infrastructure.Services
         }
 
         // CREATE PAYMENT
+
         public async Task<ApiResponse<PaymentResDto>> CreateAsync(CreatePaymentReqDto request)
         {
             int salonId = await GetSalonIdAsync();
+
+            if (request.Amount <= 0)
+            {
+                return new ApiResponse<PaymentResDto>
+                {
+                    Success = false,
+                    Message = "Payment amount must be greater than zero.",
+                    Data = null
+                };
+            }
 
             if (!IsValidPaymentMethod(request.PaymentMethod))
             {
@@ -281,8 +296,7 @@ namespace SalonSphere.Infrastructure.Services
                 };
             }
 
-            if (request.Status != "Paid" &&
-                request.Status != "Pending")
+            if (request.Status != "Paid" && request.Status != "Pending")
             {
                 return new ApiResponse<PaymentResDto>
                 {
@@ -292,67 +306,73 @@ namespace SalonSphere.Infrastructure.Services
                 };
             }
 
-            var appointment = await _context.Appointments
-                .Include(a => a.Service)
-                .Include(a => a.Customer)
-                .FirstOrDefaultAsync(a =>
-                    a.AppointmentId == request.AppointmentId &&
-                    a.SalonId == salonId);
-
-            if (appointment == null)
-            {
-                return new ApiResponse<PaymentResDto>
-                {
-                    Success = false,
-                    Message = "Appointment not found.",
-                    Data = null
-                };
-            }
-
-            if (appointment.Status == "Cancelled")
-            {
-                return new ApiResponse<PaymentResDto>
-                {
-                    Success = false,
-                    Message = "Payment cannot be created for cancelled appointment.",
-                    Data = null
-                };
-            }
-
-            decimal outstanding = await GetOutstandingAmountAsync(
-                salonId, appointment.AppointmentId);
-
-            if (request.Amount > outstanding)
-            {
-                return new ApiResponse<PaymentResDto>
-                {
-                    Success = false,
-                    Message = $"Payment exceeds outstanding amount. Remaining amount: {outstanding}.",
-                    Data = null
-                };
-            }
-
             await using var transaction = await _context.Database.BeginTransactionAsync();
 
             try
             {
+                // Lock appointment row until transaction completes.
+                var appointment = await _context.Appointments
+                    .FromSqlInterpolated($@"
+                                    SELECT * FROM Appointments
+                                    WHERE AppointmentId = {request.AppointmentId}
+                                    AND SalonId = {salonId}
+                                    FOR UPDATE")
+                    .Include(a => a.Service)
+                    .Include(a => a.Customer)
+                    .FirstOrDefaultAsync();
+
+                if (appointment == null)
+                {
+                    await transaction.RollbackAsync();
+
+                    return new ApiResponse<PaymentResDto>
+                    {
+                        Success = false,
+                        Message = "Appointment not found.",
+                        Data = null
+                    };
+                }
+
+                if (appointment.Status == "Cancelled")
+                {
+                    await transaction.RollbackAsync();
+
+                    return new ApiResponse<PaymentResDto>
+                    {
+                        Success = false,
+                        Message = "Payment cannot be created for cancelled appointment.",
+                        Data = null
+                    };
+                }
+
+                decimal outstanding = await GetOutstandingAmountAsync(
+                    salonId,
+                    appointment.AppointmentId);
+
+                if (request.Amount > outstanding)
+                {
+                    await transaction.RollbackAsync();
+
+                    return new ApiResponse<PaymentResDto>
+                    {
+                        Success = false,
+                        Message = $"Payment exceeds outstanding amount. Remaining amount: {outstanding}.",
+                        Data = null
+                    };
+                }
+
                 var payment = new Payment
                 {
                     SalonId = salonId,
                     AppointmentId = appointment.AppointmentId,
                     CustomerId = appointment.CustomerId,
-
                     InvoiceNumber = GenerateInvoiceNumber(salonId),
-
                     Amount = request.Amount,
-                    PaymentMethod = NormalizePaymentMethod(
-                        request.PaymentMethod),
-
+                    PaymentMethod = NormalizePaymentMethod(request.PaymentMethod),
                     Status = request.Status,
                     PaymentDate = request.Status == "Paid"
                         ? DateTime.UtcNow
                         : null,
-
                     Notes = request.Notes?.Trim(),
                     CreatedAt = DateTime.UtcNow
                 };
@@ -472,6 +492,15 @@ namespace SalonSphere.Infrastructure.Services
         public async Task<ApiResponse<PaymentResDto?>> RefundAsync(int id,RefundPaymentReqDto request)
         {
             int salonId = await GetSalonIdAsync();
+            if (request.RefundAmount <= 0)
+            {
+                return new ApiResponse<PaymentResDto?>
+                {
+                    Success = false,
+                    Message = "Refund amount must be greater than zero.",
+                    Data = null
+                };
+            }
 
             var payment = await _context.Payments
                 .Include(p => p.Appointment)
@@ -492,8 +521,7 @@ namespace SalonSphere.Infrastructure.Services
                 };
             }
 
-            if (payment.Status != "Paid" &&
-                payment.Status != "PartiallyRefunded")
+            if (payment.Status != "Paid" && payment.Status != "PartiallyRefunded")
             {
                 return new ApiResponse<PaymentResDto?>
                 {
@@ -546,8 +574,6 @@ namespace SalonSphere.Infrastructure.Services
                 await _context.SaveChangesAsync();
 
                 await transaction.CommitAsync();
-
-                payment.Refunds.Add(refund);
 
                 return new ApiResponse<PaymentResDto?>
                 {

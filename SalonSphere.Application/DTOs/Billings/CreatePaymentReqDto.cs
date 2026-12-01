@@ -8,7 +8,7 @@ namespace SalonSphere.Application.DTOs.Billing
         [Required]
         public int AppointmentId { get; set; }
 
-        [Range(0.01, 99999999)]
+        [Range(0.01, 99999999, ErrorMessage = "Amount must be greater than zero.")]
         public decimal Amount { get; set; }
 
         [Required]
@@ -16,7 +16,7 @@ namespace SalonSphere.Application.DTOs.Billing
         public string PaymentMethod { get; set; } = "Cash";
 
         [Required]
-        [RegularExpression("^(Pending|Paid)$",ErrorMessage = "Status must be Pending or Paid.")]
+        [RegularExpression("^(Pending|Paid)$", ErrorMessage = "Status must be Pending or Paid.")]
         public string Status { get; set; } = "Paid";
 
         [StringLength(500)]
