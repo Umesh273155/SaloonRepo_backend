@@ -15,7 +15,7 @@ namespace SalonSphere.Application.DTOs.Billing
         public string PaymentMethod { get; set; } = "Cash";
 
         [Required]
-        [RegularExpression("^(Pending|Paid)$")]
+        [RegularExpression("^(Pending|Paid|PartiallyPaid)$",ErrorMessage = "Status must be Pending, Paid or PartiallyPaid.")]
         public string Status { get; set; } = "Pending";
 
         [StringLength(500)]

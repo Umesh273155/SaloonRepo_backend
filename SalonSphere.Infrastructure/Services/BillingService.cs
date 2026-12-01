@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Http;
+﻿
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using SalonSphere.Application.DTOs.Billing;
 using SalonSphere.Application.Helper;
@@ -9,12 +10,13 @@ using System.Security.Claims;
 
 namespace SalonSphere.Infrastructure.Services
 {
-    public class BillingService:IBillingService
+    public class BillingService : IBillingService
     {
         private readonly ApplicationDbContext _context;
         private readonly IHttpContextAccessor _httpContextAccessor;
+
         private static readonly string[] ValidPaymentMethods =
-       {
+        {
             "Cash",
             "UPI",
             "Card",
@@ -22,9 +24,10 @@ namespace SalonSphere.Infrastructure.Services
         };
 
         private static readonly string[] ValidStatuses =
-       {
+        {
             "Pending",
             "Paid",
+            "PartiallyPaid",
             "PartiallyRefunded",
             "Refunded"
         };
@@ -50,7 +53,8 @@ namespace SalonSphere.Infrastructure.Services
                 .FirstOrDefaultAsync();
 
             if (!salonId.HasValue)
-                throw new UnauthorizedAccessException("Salon not found for logged-in user.");
+                throw new UnauthorizedAccessException(
+                    "Salon not found for logged-in user.");
 
             return salonId.Value;
         }
@@ -58,18 +62,45 @@ namespace SalonSphere.Infrastructure.Services
         // VALIDATE PAYMENT METHOD
         private static bool IsValidPaymentMethod(string? method)
         {
-            return !string.IsNullOrWhiteSpace(method) && ValidPaymentMethods.Any(m =>m.Equals(method.Trim(),StringComparison.OrdinalIgnoreCase));
+            return !string.IsNullOrWhiteSpace(method) &&
+                ValidPaymentMethods.Any(m =>
+                    m.Equals(
+                        method.Trim(),
+                        StringComparison.OrdinalIgnoreCase));
         }
 
         private static string NormalizePaymentMethod(string method)
         {
-            return ValidPaymentMethods.First(m => m.Equals(method.Trim(),StringComparison.OrdinalIgnoreCase));
+            return ValidPaymentMethods.First(m =>
+                m.Equals(
+                    method.Trim(),
+                    StringComparison.OrdinalIgnoreCase));
+        }
+
+        // VALIDATE PAYMENT STATUS
+        private static bool IsValidStatus(string? status)
+        {
+            return !string.IsNullOrWhiteSpace(status) &&
+                ValidStatuses.Any(s =>
+                    s.Equals(
+                        status.Trim(),
+                        StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static string NormalizeStatus(string status)
+        {
+            return ValidStatuses.First(s =>
+                s.Equals(
+                    status.Trim(),
+                    StringComparison.OrdinalIgnoreCase));
         }
 
         // GET TOTAL REFUNDED AMOUNT
         private async Task<decimal> GetTotalRefundedAsync(int paymentId)
         {
-            return await _context.Refunds.Where(r => r.PaymentId == paymentId).SumAsync(r => (decimal?)r.RefundAmount) ?? 0;
+            return await _context.Refunds
+                .Where(r => r.PaymentId == paymentId)
+                .SumAsync(r => (decimal?)r.RefundAmount) ?? 0;
         }
 
         // GET PAYMENT QUERY
@@ -107,6 +138,7 @@ namespace SalonSphere.Infrastructure.Services
                 ServiceName = payment.Appointment.Service.ServiceName,
 
                 InvoiceNumber = payment.InvoiceNumber,
+                AppointmentAmount = payment.Appointment.Amount,
                 Amount = payment.Amount,
                 TotalRefunded = totalRefunded,
                 NetAmount = payment.Amount - totalRefunded,
@@ -122,35 +154,52 @@ namespace SalonSphere.Infrastructure.Services
         // GENERATE INVOICE NUMBER
         private static string GenerateInvoiceNumber(int salonId)
         {
-            return $"SS-{salonId}-{DateTime.UtcNow:yyyyMMddHHmmssfff}-" +Guid.NewGuid().ToString("N")[..6].ToUpperInvariant();
+            return $"SS-{salonId}-{DateTime.UtcNow:yyyyMMddHHmmssfff}-" +
+                Guid.NewGuid().ToString("N")[..6].ToUpperInvariant();
         }
+
         // CALCULATE APPOINTMENT OUTSTANDING AMOUNT
         private async Task<decimal> GetOutstandingAmountAsync(int salonId,int appointmentId,int? excludePaymentId = null)
         {
             var payments = await _context.Payments
-                .Where(p => p.SalonId == salonId && p.AppointmentId == appointmentId && (!excludePaymentId.HasValue || p.PaymentId != excludePaymentId.Value))
+                .Where(p =>
+                    p.SalonId == salonId &&
+                    p.AppointmentId == appointmentId &&
+                    (!excludePaymentId.HasValue ||
+                     p.PaymentId != excludePaymentId.Value))
                 .Select(p => new
                 {
                     p.Amount,
                     p.Status,
-                    Refunded = p.Refunds.Sum(r => (decimal?)r.RefundAmount) ?? 0
+                    Refunded = p.Refunds.Sum(
+                        r => (decimal?)r.RefundAmount) ?? 0
                 })
                 .ToListAsync();
 
             var appointmentAmount = await _context.Appointments
-                .Where(a =>a.AppointmentId == appointmentId && a.SalonId == salonId)
+                .Where(a =>
+                    a.AppointmentId == appointmentId &&
+                    a.SalonId == salonId)
                 .Select(a => a.Amount)
                 .FirstOrDefaultAsync();
 
-            decimal netPayments = payments
-                .Where(p => p.Status != "Pending")
+            // Received payments: Paid + PartiallyPaid
+            decimal receivedPayments = payments
+                .Where(p =>
+                    p.Status == "Paid" ||
+                    p.Status == "PartiallyPaid" ||
+                    p.Status == "PartiallyRefunded" ||
+                    p.Status == "Refunded")
                 .Sum(p => p.Amount - p.Refunded);
 
+            // Pending payment amounts are reserved against outstanding.
             decimal pendingPayments = payments
                 .Where(p => p.Status == "Pending")
                 .Sum(p => p.Amount);
 
-            return appointmentAmount - netPayments - pendingPayments;
+            return appointmentAmount -
+                receivedPayments -
+                pendingPayments;
         }
 
         // GET ALL PAYMENTS
@@ -158,7 +207,9 @@ namespace SalonSphere.Infrastructure.Services
         {
             int salonId = await GetSalonIdAsync();
 
-            if (fromDate.HasValue && toDate.HasValue && fromDate.Value.Date > toDate.Value.Date)
+            if (fromDate.HasValue &&
+                toDate.HasValue &&
+                fromDate.Value.Date > toDate.Value.Date)
             {
                 return new ApiResponse<List<PaymentResDto>>
                 {
@@ -178,12 +229,13 @@ namespace SalonSphere.Infrastructure.Services
                     p.InvoiceNumber.Contains(search) ||
                     p.Appointment.CustomerName.Contains(search) ||
                     p.Appointment.CustomerPhone.Contains(search) ||
-                    (p.Customer != null && p.Customer.CustomerName.Contains(search)));
+                    (p.Customer != null &&
+                     p.Customer.CustomerName.Contains(search)));
             }
 
             if (!string.IsNullOrWhiteSpace(status) && status != "All")
             {
-                if (!ValidStatuses.Any(s => s.Equals(status.Trim(), StringComparison.OrdinalIgnoreCase)))
+                if (!IsValidStatus(status))
                 {
                     return new ApiResponse<List<PaymentResDto>>
                     {
@@ -193,12 +245,13 @@ namespace SalonSphere.Infrastructure.Services
                     };
                 }
 
-                string normalizedStatus = ValidStatuses.First(s => s.Equals(status.Trim(), StringComparison.OrdinalIgnoreCase));
+                string normalizedStatus = NormalizeStatus(status);
 
                 query = query.Where(p => p.Status == normalizedStatus);
             }
 
-            if (!string.IsNullOrWhiteSpace(paymentMethod) && paymentMethod != "All")
+            if (!string.IsNullOrWhiteSpace(paymentMethod) &&
+                paymentMethod != "All")
             {
                 if (!IsValidPaymentMethod(paymentMethod))
                 {
@@ -213,7 +266,8 @@ namespace SalonSphere.Infrastructure.Services
                 string normalizedMethod =
                     NormalizePaymentMethod(paymentMethod);
 
-                query = query.Where(p => p.PaymentMethod == normalizedMethod);
+                query = query.Where(
+                    p => p.PaymentMethod == normalizedMethod);
             }
 
             if (fromDate.HasValue)
@@ -271,7 +325,6 @@ namespace SalonSphere.Infrastructure.Services
         }
 
         // CREATE PAYMENT
-
         public async Task<ApiResponse<PaymentResDto>> CreateAsync(CreatePaymentReqDto request)
         {
             int salonId = await GetSalonIdAsync();
@@ -296,7 +349,7 @@ namespace SalonSphere.Infrastructure.Services
                 };
             }
 
-            if (request.Status != "Paid" && request.Status != "Pending")
+            if (!IsValidStatus(request.Status))
             {
                 return new ApiResponse<PaymentResDto>
                 {
@@ -306,17 +359,32 @@ namespace SalonSphere.Infrastructure.Services
                 };
             }
 
-            await using var transaction = await _context.Database.BeginTransactionAsync();
+            string normalizedStatus = NormalizeStatus(request.Status);
+
+            // Refund statuses cannot be manually selected during creation.
+            if (normalizedStatus == "PartiallyRefunded" ||
+                normalizedStatus == "Refunded")
+            {
+                return new ApiResponse<PaymentResDto>
+                {
+                    Success = false,
+                    Message = "Refund statuses can only be set through refund processing.",
+                    Data = null
+                };
+            }
+
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync();
 
             try
             {
                 // Lock appointment row until transaction completes.
                 var appointment = await _context.Appointments
                     .FromSqlInterpolated($@"
-                                    SELECT * FROM Appointments
-                                    WHERE AppointmentId = {request.AppointmentId}
-                                    AND SalonId = {salonId}
-                                    FOR UPDATE")
+                        SELECT * FROM Appointments
+                        WHERE AppointmentId = {request.AppointmentId}
+                        AND SalonId = {salonId}
+                        FOR UPDATE")
                     .Include(a => a.Service)
                     .Include(a => a.Customer)
                     .FirstOrDefaultAsync();
@@ -368,11 +436,15 @@ namespace SalonSphere.Infrastructure.Services
                     CustomerId = appointment.CustomerId,
                     InvoiceNumber = GenerateInvoiceNumber(salonId),
                     Amount = request.Amount,
-                    PaymentMethod = NormalizePaymentMethod(request.PaymentMethod),
-                    Status = request.Status,
-                    PaymentDate = request.Status == "Paid"
-                        ? DateTime.UtcNow
-                        : null,
+                    PaymentMethod = NormalizePaymentMethod(
+                        request.PaymentMethod),
+                    Status = normalizedStatus,
+
+                    // Both Paid and PartiallyPaid represent received money.
+                    PaymentDate = normalizedStatus == "Pending"
+                        ? null
+                        : DateTime.UtcNow,
+
                     Notes = request.Notes?.Trim(),
                     CreatedAt = DateTime.UtcNow
                 };
@@ -406,6 +478,16 @@ namespace SalonSphere.Infrastructure.Services
         {
             int salonId = await GetSalonIdAsync();
 
+            if (request.Amount <= 0)
+            {
+                return new ApiResponse<PaymentResDto?>
+                {
+                    Success = false,
+                    Message = "Payment amount must be greater than zero.",
+                    Data = null
+                };
+            }
+
             if (!IsValidPaymentMethod(request.PaymentMethod))
             {
                 return new ApiResponse<PaymentResDto?>
@@ -416,12 +498,26 @@ namespace SalonSphere.Infrastructure.Services
                 };
             }
 
-            if (request.Status != "Pending" && request.Status != "Paid")
+            if (!IsValidStatus(request.Status))
             {
                 return new ApiResponse<PaymentResDto?>
                 {
                     Success = false,
                     Message = "Invalid payment status.",
+                    Data = null
+                };
+            }
+
+            string normalizedStatus = NormalizeStatus(request.Status);
+
+            // Refund statuses must be handled only through RefundAsync.
+            if (normalizedStatus == "PartiallyRefunded" ||
+                normalizedStatus == "Refunded")
+            {
+                return new ApiResponse<PaymentResDto?>
+                {
+                    Success = false,
+                    Message = "Refund statuses cannot be manually assigned.",
                     Data = null
                 };
             }
@@ -445,6 +541,7 @@ namespace SalonSphere.Infrastructure.Services
                 };
             }
 
+            // Only Pending payments can be updated.
             if (payment.Status != "Pending")
             {
                 return new ApiResponse<PaymentResDto?>
@@ -455,7 +552,10 @@ namespace SalonSphere.Infrastructure.Services
                 };
             }
 
-            decimal outstanding = await GetOutstandingAmountAsync(salonId,payment.AppointmentId,payment.PaymentId);
+            decimal outstanding = await GetOutstandingAmountAsync(
+                salonId,
+                payment.AppointmentId,
+                payment.PaymentId);
 
             if (request.Amount > outstanding)
             {
@@ -469,11 +569,14 @@ namespace SalonSphere.Infrastructure.Services
 
             payment.Amount = request.Amount;
 
-            payment.PaymentMethod = NormalizePaymentMethod(request.PaymentMethod);
+            payment.PaymentMethod = NormalizePaymentMethod(
+                request.PaymentMethod);
 
-            payment.Status = request.Status;
+            payment.Status = normalizedStatus;
 
-            payment.PaymentDate = request.Status == "Paid" ? DateTime.UtcNow: null;
+            payment.PaymentDate = normalizedStatus == "Pending"
+                ? null
+                : DateTime.UtcNow;
 
             payment.Notes = request.Notes?.Trim();
             payment.UpdatedAt = DateTime.UtcNow;
@@ -492,6 +595,7 @@ namespace SalonSphere.Infrastructure.Services
         public async Task<ApiResponse<PaymentResDto?>> RefundAsync(int id,RefundPaymentReqDto request)
         {
             int salonId = await GetSalonIdAsync();
+
             if (request.RefundAmount <= 0)
             {
                 return new ApiResponse<PaymentResDto?>
@@ -521,7 +625,8 @@ namespace SalonSphere.Infrastructure.Services
                 };
             }
 
-            if (payment.Status != "Paid" && payment.Status != "PartiallyRefunded")
+            if (payment.Status != "Paid" &&
+                payment.Status != "PartiallyRefunded")
             {
                 return new ApiResponse<PaymentResDto?>
                 {
@@ -546,8 +651,7 @@ namespace SalonSphere.Infrastructure.Services
                 };
             }
 
-            await using var transaction =
-                await _context.Database.BeginTransactionAsync();
+            await using var transaction = await _context.Database.BeginTransactionAsync();
 
             try
             {
@@ -625,12 +729,18 @@ namespace SalonSphere.Infrastructure.Services
                 {
                     p.Amount,
                     p.Status,
-                    TotalRefunded = p.Refunds.Sum(r => (decimal?)r.RefundAmount) ?? 0
+                    TotalRefunded = p.Refunds.Sum(
+                        r => (decimal?)r.RefundAmount) ?? 0
                 })
                 .ToListAsync();
 
+            // PartiallyPaid amounts are also received revenue.
             decimal totalRevenue = payments
-                .Where(p => p.Status != "Pending")
+                .Where(p =>
+                    p.Status == "Paid" ||
+                    p.Status == "PartiallyPaid" ||
+                    p.Status == "PartiallyRefunded" ||
+                    p.Status == "Refunded")
                 .Sum(p => p.Amount);
 
             decimal totalRefunds = payments
