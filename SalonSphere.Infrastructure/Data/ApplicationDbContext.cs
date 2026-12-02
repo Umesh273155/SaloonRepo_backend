@@ -29,6 +29,7 @@ namespace SalonSphere.Infrastructure.Data
         public DbSet<Customer> Customers { get; set; }
         public DbSet<Payment> Payments => Set<Payment>();
         public DbSet<Refund> Refunds => Set<Refund>();
+        public DbSet<GalleryMedia> GalleryMedia => Set<GalleryMedia>();
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);

@@ -285,6 +285,65 @@ namespace SalonSphere.Infrastructure.Migrations
                     b.ToTable("EmailOtps");
                 });
 
+            modelBuilder.Entity("SalonSphere.Core.Entities.GalleryMedia", b =>
+                {
+                    b.Property<int>("GalleryMediaId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<int>("DisplayOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(true);
+
+                    b.Property<string>("MediaType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<string>("MediaUrl")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<int>("SalonId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ThumbnailUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("varchar(150)");
+
+                    b.HasKey("GalleryMediaId");
+
+                    b.HasIndex("SalonId", "Category");
+
+                    b.HasIndex("SalonId", "IsActive");
+
+                    b.ToTable("GalleryMedia", (string)null);
+                });
+
             modelBuilder.Entity("SalonSphere.Core.Entities.PasswordResetToken", b =>
                 {
                     b.Property<int>("PasswordResetTokenId")
@@ -908,6 +967,17 @@ namespace SalonSphere.Infrastructure.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("SalonSphere.Core.Entities.GalleryMedia", b =>
+                {
+                    b.HasOne("SalonSphere.Core.Entities.Salon", "Salon")
+                        .WithMany("GalleryMedia")
+                        .HasForeignKey("SalonId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Salon");
+                });
+
             modelBuilder.Entity("SalonSphere.Core.Entities.PasswordResetToken", b =>
                 {
                     b.HasOne("SalonSphere.Core.Entities.User", "User")
@@ -1065,6 +1135,8 @@ namespace SalonSphere.Infrastructure.Migrations
                     b.Navigation("AppointmentPreference");
 
                     b.Navigation("BusinessHours");
+
+                    b.Navigation("GalleryMedia");
 
                     b.Navigation("Users");
                 });

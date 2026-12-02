@@ -20,5 +20,6 @@ namespace SalonSphere.Core.Entities
         public ICollection<User> Users { get; set; } = new List<User>();
         public ICollection<SalonBusinessHour> BusinessHours { get; set; } = new List<SalonBusinessHour>();
         public AppointmentPreference? AppointmentPreference { get; set; }
+        public ICollection<GalleryMedia> GalleryMedia { get; set; } = new List<GalleryMedia>();
     }
 }
