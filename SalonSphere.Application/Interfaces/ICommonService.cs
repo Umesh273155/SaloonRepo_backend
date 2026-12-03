@@ -2,6 +2,7 @@
 
 using SalonSphere.Application.DTOs;
 using SalonSphere.Application.DTOs.Common;
+using SalonSphere.Application.DTOs.Gallery;
 using SalonSphere.Application.Helper;
 
 namespace SalonSphere.Application.Interfaces
@@ -10,5 +11,6 @@ namespace SalonSphere.Application.Interfaces
     {
         Task<ApiResponse<List<ServiceCategoryResDto>>> GetServiceCategoriesAsync();
         Task<ApiResponse<IEnumerable<DesignationResDto>>> GetDesignationsAsync();
+        Task<ApiResponse<List<GalleryResponseDto>>> GetPublicGalleryAsync();
     }
 }

@@ -63,6 +63,30 @@ namespace SalonSphere.API.Controllers
                 });
             }
         }
+
+        [HttpGet("public-gallery")]
+        [AllowAnonymous]
+        public async Task<IActionResult> GetPublicGallery()
+        {
+            try
+            {
+                var response = await _commonService.GetPublicGalleryAsync();
+
+                if (!response.Success)
+                    return BadRequest(response);
+
+                return Ok(response);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new
+                {
+                    Success = false,
+                    Message = ex.Message
+                });
+            }
+        }
+
     }
 }
 

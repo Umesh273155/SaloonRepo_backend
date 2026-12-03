@@ -1,6 +1,8 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using SalonSphere.Application.DTOs;
 using SalonSphere.Application.DTOs.Common;
+using SalonSphere.Application.DTOs.Gallery;
 using SalonSphere.Application.Helper;
 using SalonSphere.Application.Interfaces;
 using SalonSphere.Infrastructure.Data;
@@ -10,10 +12,12 @@ namespace SalonSphere.Infrastructure.Services
     public class CommonService : ICommonService
     {
         private readonly ApplicationDbContext _context;
+        private readonly IConfiguration _configuration;
 
-        public CommonService(ApplicationDbContext context)
+        public CommonService(ApplicationDbContext context, IConfiguration configuration)
         {
             _context = context;
+            _configuration = configuration;
         }
 
         public async Task<ApiResponse<List<ServiceCategoryResDto>>> GetServiceCategoriesAsync()
@@ -57,5 +61,49 @@ namespace SalonSphere.Infrastructure.Services
                 Data = designations
             };
         }
+
+        // GET PUBLIC GALLERY
+        public async Task<ApiResponse<List<GalleryResponseDto>>> GetPublicGalleryAsync()
+        {
+            var salonId = _configuration.GetValue<int>("SalonSettings:SalonId");
+
+            if (salonId <= 0)
+            {
+                return new ApiResponse<List<GalleryResponseDto>>
+                {
+                    Success = false,
+                    Message = "Invalid SalonId configuration.",
+                    Data = new List<GalleryResponseDto>()
+                };
+            }
+
+            var gallery = await _context.GalleryMedia
+                .AsNoTracking()
+                .Where(x => x.SalonId == salonId && x.IsActive)
+                .OrderBy(x => x.DisplayOrder)
+                .ThenByDescending(x => x.CreatedAt)
+                .Select(x => new GalleryResponseDto
+                {
+                    GalleryMediaId = x.GalleryMediaId,
+                    Title = x.Title,
+                    Description = x.Description,
+                    MediaType = x.MediaType,
+                    Category = x.Category,
+                    MediaUrl = x.MediaUrl,
+                    ThumbnailUrl = x.ThumbnailUrl,
+                    IsActive = x.IsActive,
+                    DisplayOrder = x.DisplayOrder,
+                    CreatedAt = x.CreatedAt
+                })
+                .ToListAsync();
+
+            return new ApiResponse<List<GalleryResponseDto>>
+            {
+                Success = true,
+                Message = "Public gallery fetched successfully.",
+                Data = gallery
+            };
+        }
+
     }
 }
