@@ -27,7 +27,8 @@ namespace SalonSphere.API.Controllers
 
 
         [HttpPost]
-        public async Task<IActionResult> CreateService([FromBody] CreateServiceReqDto request)
+        [Consumes("multipart/form-data")]
+        public async Task<IActionResult> CreateService([FromForm] CreateServiceReqDto request)
         {
             try
             {
@@ -58,7 +59,8 @@ namespace SalonSphere.API.Controllers
         }
 
         [HttpPut("{serviceId:int}")]
-        public async Task<IActionResult> UpdateService(int serviceId,[FromBody] UpdateServiceReqDto request)
+        [Consumes("multipart/form-data")]
+        public async Task<IActionResult> UpdateService(int serviceId, [FromForm] UpdateServiceReqDto request)
         {
             try
             {

@@ -19,7 +19,9 @@ namespace SalonSphere.Infrastructure.Data.Configurations
 
             builder.Property(s => s.Description).HasMaxLength(500);
 
-            builder.Property(s => s.Price).HasPrecision(10, 2);
+            builder.Property(s => s.ImageUrl).HasMaxLength(500).IsRequired(false);
+
+            builder.Property(s => s.Price).HasPrecision(10, 2);          
 
             builder.Property(s => s.DurationMinutes).IsRequired();
 

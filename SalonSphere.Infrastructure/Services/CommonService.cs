@@ -20,6 +20,59 @@ namespace SalonSphere.Infrastructure.Services
             _configuration = configuration;
         }
 
+        public async Task<ApiResponse<List<ServiceResDto>>> GetPublicServicesAsync()
+        {
+            try
+            {
+                int salonId = _configuration.GetValue<int>("SalonSettings:SalonId");
+
+                if (salonId <= 0)
+                {
+                    return new ApiResponse<List<ServiceResDto>>
+                    {
+                        Success = false,
+                        Message = "Salon configuration is missing.",
+                        Data = new List<ServiceResDto>()
+                    };
+                }
+
+                var services = await _context.Services
+                    .AsNoTracking()
+                    .Include(x => x.Category)
+                    .Where(x => x.SalonId == salonId && x.IsActive)
+                    .OrderBy(x => x.ServiceName)
+                    .Select(x => new ServiceResDto
+                    {
+                        ServiceId = x.ServiceId,
+                        ServiceName = x.ServiceName,
+                        CategoryId = x.CategoryId,
+                        CategoryName = x.Category.CategoryName,
+                        Description = x.Description,
+                        DurationMinutes = x.DurationMinutes,
+                        Price = x.Price,
+                        ImageUrl = x.ImageUrl
+                    })
+                    .ToListAsync();
+
+                return new ApiResponse<List<ServiceResDto>>
+                {
+                    Success = true,
+                    Message = "Services fetched successfully.",
+                    Data = services
+                };
+            }
+            catch (Exception)
+            {
+                return new ApiResponse<List<ServiceResDto>>
+                {
+                    Success = false,
+                    Message = "Unable to fetch services.",
+                    Data = new List<ServiceResDto>()
+                };
+            }
+        }
+
+
         public async Task<ApiResponse<List<ServiceCategoryResDto>>> GetServiceCategoriesAsync()
         {
             var categories = await _context.ServiceCategories.AsNoTracking().Where(x => x.IsActive).OrderBy(x => x.CategoryName)

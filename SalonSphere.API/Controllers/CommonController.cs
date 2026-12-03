@@ -86,7 +86,15 @@ namespace SalonSphere.API.Controllers
                 });
             }
         }
+        
+        [AllowAnonymous]
+        [HttpGet("public-services")]
+        public async Task<IActionResult> GetPublicServices()
+        {
+            var response = await _commonService.GetPublicServicesAsync();
 
+            return Ok(response);
+        }
     }
 }
 

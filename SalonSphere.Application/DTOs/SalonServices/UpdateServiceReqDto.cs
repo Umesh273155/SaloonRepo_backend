@@ -1,4 +1,5 @@
 ﻿
+using Microsoft.AspNetCore.Http;
 using System.ComponentModel.DataAnnotations;
 namespace SalonSphere.Application.DTOs
 {
@@ -21,5 +22,6 @@ namespace SalonSphere.Application.DTOs
         public decimal Price { get; set; }
 
         public bool IsActive { get; set; }
+        public IFormFile? Image { get; set; }
     }
 }

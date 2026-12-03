@@ -1,4 +1,5 @@
-﻿using System.ComponentModel.DataAnnotations;
+﻿using Microsoft.AspNetCore.Http;
+using System.ComponentModel.DataAnnotations;
 namespace SalonSphere.Application.DTOs.SalonServices
 {
     public class CreateServiceReqDto
@@ -18,5 +19,6 @@ namespace SalonSphere.Application.DTOs.SalonServices
 
         [Range(0, 99999999)]
         public decimal Price { get; set; }
+        public IFormFile? Image { get; set; }
     }
 }
