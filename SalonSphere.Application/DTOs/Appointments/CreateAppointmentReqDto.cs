@@ -11,6 +11,7 @@ namespace SalonSphere.Application.DTOs
         public string? CustomerName { get; set; }
 
         public string? CustomerPhone { get; set; }
+        public string? CustomerEmail { get; set; }
 
         [Range(1, int.MaxValue)]
         public int ServiceId { get; set; }

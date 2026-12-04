@@ -11,7 +11,7 @@ namespace SalonSphere.Core.Entities
         public int? CustomerId { get; set; }
         public string CustomerName { get; set; } = string.Empty;
         public string CustomerPhone { get; set; } = string.Empty;
-
+        public string? CustomerEmail { get; set; }
         public int ServiceId { get; set; }
 
         public int StaffId { get; set; }

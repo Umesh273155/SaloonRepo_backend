@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using SalonSphere.Application.DTOs;
 using SalonSphere.Application.DTOs.Appointments;
 using SalonSphere.Application.Helper;
@@ -14,7 +15,7 @@ namespace SalonSphere.Infrastructure.Services
     {
         private readonly ApplicationDbContext _context;
         private readonly IHttpContextAccessor _httpContextAccessor;
-
+        private readonly IConfiguration _configuration;
         private static readonly string[] ValidStatuses =
        {
             "Pending",
@@ -22,10 +23,11 @@ namespace SalonSphere.Infrastructure.Services
             "Completed",
             "Cancelled"
         };
-        public AppointmentService(ApplicationDbContext context, IHttpContextAccessor httpContextAccessor)
+        public AppointmentService(ApplicationDbContext context, IHttpContextAccessor httpContextAccessor, IConfiguration configuration)
         {
             _context = context;
             _httpContextAccessor = httpContextAccessor;
+            _configuration = configuration;
         }
 
         // GET LOGGED-IN USER SALON ID
@@ -46,6 +48,211 @@ namespace SalonSphere.Infrastructure.Services
 
             return salonId.Value;
         }
+
+
+        // CREATE PUBLIC CUSTOMER APPOINTMENT
+        public async Task<ApiResponse<AppointmentResDto>> CreatePublicAsync(CreatePublicAppointmentReqDto request)
+        {
+            // 1. GET SALON ID FROM APPSETTINGS
+            string? salonIdValue = _configuration["SalonSettings:SalonId"];
+
+            if (!int.TryParse(salonIdValue, out int salonId) || salonId <= 0)
+            {
+                return new ApiResponse<AppointmentResDto>
+                {
+                    Success = false,
+                    Message = "Salon configuration is missing or invalid.",
+                    Data = null
+                };
+            }
+
+            // 2. VALIDATE CUSTOMER DETAILS
+            if (string.IsNullOrWhiteSpace(request.CustomerName) || string.IsNullOrWhiteSpace(request.CustomerPhone))
+            {
+                return new ApiResponse<AppointmentResDto>
+                {
+                    Success = false,
+                    Message = "Customer name and phone number are required.",
+                    Data = null
+                };
+            }
+
+            string customerName = request.CustomerName.Trim();
+            string customerPhone = request.CustomerPhone.Trim();
+            string? customerEmail = string.IsNullOrWhiteSpace(request.CustomerEmail) ? null : request.CustomerEmail.Trim();
+
+            if (customerName.Length > 150 || customerPhone.Length > 15)
+            {
+                return new ApiResponse<AppointmentResDto>
+                {
+                    Success = false,
+                    Message = "Invalid customer name or phone number.",
+                    Data = null
+                };
+            }
+
+            if (!IsValidEmail(customerEmail))
+            {
+                return new ApiResponse<AppointmentResDto>
+                {
+                    Success = false,
+                    Message = "Invalid customer email address.",
+                    Data = null
+                };
+            }
+
+            // 3. VALIDATE SERVICE
+            var service = await _context.Services
+                .FirstOrDefaultAsync(s => s.ServiceId == request.ServiceId && s.SalonId == salonId && s.IsActive);
+
+            if (service == null)
+            {
+                return new ApiResponse<AppointmentResDto>
+                {
+                    Success = false,
+                    Message = "Selected service not found or inactive.",
+                    Data = null
+                };
+            }
+
+            if (service.Price < 0 || service.DurationMinutes <= 0)
+            {
+                return new ApiResponse<AppointmentResDto>
+                {
+                    Success = false,
+                    Message = "Invalid service price or duration.",
+                    Data = null
+                };
+            }
+
+            // 4. VALIDATE STAFF
+            var staff = await _context.StaffMembers
+                .FirstOrDefaultAsync(s => s.StaffId == request.StaffId && s.SalonId == salonId && s.IsActive);
+
+            if (staff == null)
+            {
+                return new ApiResponse<AppointmentResDto>
+                {
+                    Success = false,
+                    Message = "Selected staff member not found or inactive.",
+                    Data = null
+                };
+            }
+
+            // 5. VALIDATE APPOINTMENT DATE AND TIME
+            if (!IsValidDateTime(request.AppointmentDate, request.AppointmentTime))
+            {
+                return new ApiResponse<AppointmentResDto>
+                {
+                    Success = false,
+                    Message = "Invalid appointment date or time.",
+                    Data = null
+                };
+            }
+
+            // 6. CHECK STAFF AVAILABILITY
+            bool isAvailable = await IsStaffAvailableAsync(salonId,staff.StaffId,request.AppointmentDate,request.AppointmentTime,service.DurationMinutes);
+
+            if (!isAvailable)
+            {
+                return new ApiResponse<AppointmentResDto>
+                {
+                    Success = false,
+                    Message = "Staff already has an appointment during this time.",
+                    Data = null
+                };
+            }
+
+            // 7. FIND EXISTING CUSTOMER
+            var customer = await _context.Customers.FirstOrDefaultAsync(c => c.SalonId == salonId && c.Phone == customerPhone);
+
+            if (customer != null && !customer.IsActive)
+            {
+                return new ApiResponse<AppointmentResDto>
+                {
+                    Success = false,
+                    Message = "Customer account is inactive. Please contact the salon.",
+                    Data = null
+                };
+            }
+
+            bool isNewCustomer = customer == null;
+
+            if (isNewCustomer)
+            {
+                customer = new Customer
+                {
+                    SalonId = salonId,
+                    CustomerName = customerName,
+                    Phone = customerPhone,
+                    Email = customerEmail,
+                    CustomerType = "New",
+                    IsActive = true,
+                    CreatedAt = DateTime.UtcNow
+                };
+            }
+            else if (!string.IsNullOrWhiteSpace(customerEmail) &&
+                     string.IsNullOrWhiteSpace(customer!.Email))
+            {
+                customer.Email = customerEmail;
+            }
+
+            // 8. CREATE APPOINTMENT USING TRANSACTION
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync();
+
+            try
+            {
+                if (isNewCustomer)
+                {
+                    _context.Customers.Add(customer!);
+                    await _context.SaveChangesAsync();
+                }
+
+                var appointment = new Appointment
+                {
+                    SalonId = salonId,
+                    CustomerId = customer!.CustomerId,
+                    CustomerName = customer.CustomerName,
+                    CustomerPhone = customer.Phone,
+                    CustomerEmail = customerEmail ?? customer.Email,
+                    ServiceId = service.ServiceId,
+                    StaffId = staff.StaffId,
+                    AppointmentDate = request.AppointmentDate.Date,
+                    AppointmentTime = request.AppointmentTime,
+
+                    // PRICE IS TAKEN FROM DATABASE, NOT FRONTEND
+                    Amount = service.Price,
+
+                    Status = "Pending",
+                    Notes = request.Notes?.Trim(),
+                    CreatedAt = DateTime.UtcNow
+                };
+
+                _context.Appointments.Add(appointment);
+
+                await _context.SaveChangesAsync();
+
+                await transaction.CommitAsync();
+
+                appointment.Service = service;
+                appointment.Staff = staff;
+
+                return new ApiResponse<AppointmentResDto>
+                {
+                    Success = true,
+                    Message = "Your appointment has been booked successfully.",
+                    Data = MapAppointment(appointment)
+                };
+            }
+            catch
+            {
+                await transaction.RollbackAsync();
+                throw;
+            }
+        }
+
+
 
         // GET ALL APPOINTMENTS
         public async Task<ApiResponse<List<AppointmentResDto>>> GetAllAsync(string? search, string? status, DateTime? date, int? staffId)
@@ -146,7 +353,7 @@ namespace SalonSphere.Infrastructure.Services
             int salonId = await GetSalonIdAsync();
 
             // 1. VALIDATE CUSTOMER DETAILS
-            var customerResult = await GetCustomerDetailsAsync(salonId,request.CustomerId,request.CustomerName,request.CustomerPhone);
+            var customerResult = await GetCustomerDetailsAsync(salonId, request.CustomerId, request.CustomerName, request.CustomerPhone);
 
             if (!customerResult.Success)
             {
@@ -206,7 +413,7 @@ namespace SalonSphere.Infrastructure.Services
             }
 
             // 5. CHECK STAFF AVAILABILITY
-            bool isAvailable = await IsStaffAvailableAsync(salonId,staff.StaffId,request.AppointmentDate,request.AppointmentTime,service.DurationMinutes);
+            bool isAvailable = await IsStaffAvailableAsync(salonId, staff.StaffId, request.AppointmentDate, request.AppointmentTime, service.DurationMinutes);
 
             if (!isAvailable)
             {
@@ -284,6 +491,7 @@ namespace SalonSphere.Infrastructure.Services
                     CustomerId = customer.CustomerId,
                     CustomerName = customer.CustomerName,
                     CustomerPhone = customer.Phone,
+                    CustomerEmail = string.IsNullOrWhiteSpace(request.CustomerEmail) ? customer.Email : request.CustomerEmail.Trim(),
                     ServiceId = service.ServiceId,
                     StaffId = staff.StaffId,
                     AppointmentDate = request.AppointmentDate.Date,
@@ -357,6 +565,7 @@ namespace SalonSphere.Infrastructure.Services
                 };
             }
 
+
             // VALIDATE CUSTOMER
             var customerResult = await GetCustomerDetailsAsync(salonId, request.CustomerId, request.CustomerName, request.CustomerPhone);
 
@@ -397,6 +606,15 @@ namespace SalonSphere.Infrastructure.Services
                     Data = null
                 };
             }
+            if (!IsValidEmail(request.CustomerEmail))
+            {
+                return new ApiResponse<AppointmentResDto?>
+                {
+                    Success = false,
+                    Message = "Invalid customer email address.",
+                    Data = null
+                };
+            }
 
             if (!IsValidDateTime(request.AppointmentDate, request.AppointmentTime))
             {
@@ -434,6 +652,8 @@ namespace SalonSphere.Infrastructure.Services
             appointment.CustomerId = request.CustomerId;
             appointment.CustomerName = customerResult.Name!;
             appointment.CustomerPhone = customerResult.Phone!;
+            appointment.CustomerEmail = string.IsNullOrWhiteSpace(request.CustomerEmail) ? null : request.CustomerEmail.Trim();
+
             appointment.ServiceId = service.ServiceId;
             appointment.StaffId = staff.StaffId;
             appointment.AppointmentDate = request.AppointmentDate.Date;
@@ -592,6 +812,13 @@ namespace SalonSphere.Infrastructure.Services
             return (true, "Customer details validated.", customerName.Trim(), phone);
         }
 
+        private static bool IsValidEmail(string? email)
+        {
+            if (string.IsNullOrWhiteSpace(email))
+                return true;
+
+            return email.Length <= 254 && System.Net.Mail.MailAddress.TryCreate(email, out var address) && address.Address == email.Trim();
+        }
         // CHECK STAFF APPOINTMENT OVERLAP
         private async Task<bool> IsStaffAvailableAsync(int salonId, int staffId, DateTime appointmentDate, TimeSpan appointmentTime, int durationMinutes, int? excludeAppointmentId = null)
         {
@@ -606,11 +833,8 @@ namespace SalonSphere.Infrastructure.Services
                 .AsNoTracking()
                 .Include(a => a.Service)
                 .Where(a => a.SalonId == salonId
-                      && a.StaffId == staffId
-                      && a.AppointmentDate >= appointmentDate.Date
-                      && a.AppointmentDate < appointmentDate.Date.AddDays(1)
-                      && a.Status != "Cancelled"
-                      && (!excludeAppointmentId.HasValue || a.AppointmentId != excludeAppointmentId.Value))
+                      && a.StaffId == staffId && a.AppointmentDate >= appointmentDate.Date && a.AppointmentDate < appointmentDate.Date.AddDays(1)
+                      && a.Status != "Cancelled" && (!excludeAppointmentId.HasValue || a.AppointmentId != excludeAppointmentId.Value))
                 .ToListAsync();
 
 
@@ -652,6 +876,7 @@ namespace SalonSphere.Infrastructure.Services
                 CustomerId = appointment.CustomerId,
                 CustomerName = appointment.CustomerName,
                 CustomerPhone = appointment.CustomerPhone,
+                CustomerEmail = appointment.CustomerEmail,
                 ServiceId = appointment.ServiceId,
                 ServiceName = appointment.Service.ServiceName,
                 StaffId = appointment.StaffId,

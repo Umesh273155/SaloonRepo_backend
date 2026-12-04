@@ -38,6 +38,10 @@ namespace SalonSphere.Infrastructure.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime(6)");
 
+                    b.Property<string>("CustomerEmail")
+                        .HasMaxLength(254)
+                        .HasColumnType("varchar(254)");
+
                     b.Property<int?>("CustomerId")
                         .HasColumnType("int");
 

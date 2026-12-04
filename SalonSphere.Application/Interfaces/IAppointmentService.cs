@@ -19,5 +19,7 @@ namespace SalonSphere.Application.Interfaces
         Task<ApiResponse<bool>> UpdateStatusAsync(int id,string status);
 
         Task<ApiResponse<bool>> CancelAsync(int id);
+
+        Task<ApiResponse<AppointmentResDto>> CreatePublicAsync(CreatePublicAppointmentReqDto request);
     }
 }
