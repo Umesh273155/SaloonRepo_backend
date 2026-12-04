@@ -17,6 +17,18 @@ namespace SalonSphere.API.Controllers
             _commonService = commonService;
         }
 
+        [AllowAnonymous]
+        [HttpGet("public-staff")]
+        public async Task<IActionResult> GetPublicStaff()
+        {
+            var response = await _commonService.GetPublicStaffAsync();
+
+            if (!response.Success)
+                return BadRequest(response);
+
+            return Ok(response);
+        }
+
         [HttpGet("servicecategories")]
         public async Task<IActionResult> GetServiceCategories()
         {

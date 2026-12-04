@@ -16,6 +16,7 @@ namespace SalonSphere.Infrastructure.Services
         private readonly ApplicationDbContext _context;
         private readonly IHttpContextAccessor _httpContextAccessor;
         private readonly IConfiguration _configuration;
+        private readonly IEmailService _emailService;
         private static readonly string[] ValidStatuses =
        {
             "Pending",
@@ -23,11 +24,13 @@ namespace SalonSphere.Infrastructure.Services
             "Completed",
             "Cancelled"
         };
-        public AppointmentService(ApplicationDbContext context, IHttpContextAccessor httpContextAccessor, IConfiguration configuration)
+
+        public AppointmentService(ApplicationDbContext context, IHttpContextAccessor httpContextAccessor, IConfiguration configuration, IEmailService emailService)
         {
             _context = context;
             _httpContextAccessor = httpContextAccessor;
             _configuration = configuration;
+            _emailService = emailService;
         }
 
         // GET LOGGED-IN USER SALON ID
@@ -51,12 +54,14 @@ namespace SalonSphere.Infrastructure.Services
 
 
         // CREATE PUBLIC CUSTOMER APPOINTMENT
+
+        // CREATE PUBLIC CUSTOMER APPOINTMENT
         public async Task<ApiResponse<AppointmentResDto>> CreatePublicAsync(CreatePublicAppointmentReqDto request)
         {
             // 1. GET SALON ID FROM APPSETTINGS
-            string? salonIdValue = _configuration["SalonSettings:SalonId"];
+            int salonId = _configuration.GetValue<int>("SalonSettings:SalonId");
 
-            if (!int.TryParse(salonIdValue, out int salonId) || salonId <= 0)
+            if (salonId <= 0)
             {
                 return new ApiResponse<AppointmentResDto>
                 {
@@ -67,7 +72,8 @@ namespace SalonSphere.Infrastructure.Services
             }
 
             // 2. VALIDATE CUSTOMER DETAILS
-            if (string.IsNullOrWhiteSpace(request.CustomerName) || string.IsNullOrWhiteSpace(request.CustomerPhone))
+            if (string.IsNullOrWhiteSpace(request.CustomerName) ||
+                string.IsNullOrWhiteSpace(request.CustomerPhone))
             {
                 return new ApiResponse<AppointmentResDto>
                 {
@@ -79,7 +85,10 @@ namespace SalonSphere.Infrastructure.Services
 
             string customerName = request.CustomerName.Trim();
             string customerPhone = request.CustomerPhone.Trim();
-            string? customerEmail = string.IsNullOrWhiteSpace(request.CustomerEmail) ? null : request.CustomerEmail.Trim();
+
+            string? customerEmail = string.IsNullOrWhiteSpace(request.CustomerEmail)
+                ? null
+                : request.CustomerEmail.Trim();
 
             if (customerName.Length > 150 || customerPhone.Length > 15)
             {
@@ -101,9 +110,22 @@ namespace SalonSphere.Infrastructure.Services
                 };
             }
 
+            if (request.StaffId.HasValue && request.StaffId.Value <= 0)
+            {
+                return new ApiResponse<AppointmentResDto>
+                {
+                    Success = false,
+                    Message = "Invalid staff selection.",
+                    Data = null
+                };
+            }
+
             // 3. VALIDATE SERVICE
             var service = await _context.Services
-                .FirstOrDefaultAsync(s => s.ServiceId == request.ServiceId && s.SalonId == salonId && s.IsActive);
+                .FirstOrDefaultAsync(s =>
+                    s.ServiceId == request.ServiceId &&
+                    s.SalonId == salonId &&
+                    s.IsActive);
 
             if (service == null)
             {
@@ -125,21 +147,7 @@ namespace SalonSphere.Infrastructure.Services
                 };
             }
 
-            // 4. VALIDATE STAFF
-            var staff = await _context.StaffMembers
-                .FirstOrDefaultAsync(s => s.StaffId == request.StaffId && s.SalonId == salonId && s.IsActive);
-
-            if (staff == null)
-            {
-                return new ApiResponse<AppointmentResDto>
-                {
-                    Success = false,
-                    Message = "Selected staff member not found or inactive.",
-                    Data = null
-                };
-            }
-
-            // 5. VALIDATE APPOINTMENT DATE AND TIME
+            // 4. VALIDATE APPOINTMENT DATE AND TIME
             if (!IsValidDateTime(request.AppointmentDate, request.AppointmentTime))
             {
                 return new ApiResponse<AppointmentResDto>
@@ -150,21 +158,85 @@ namespace SalonSphere.Infrastructure.Services
                 };
             }
 
-            // 6. CHECK STAFF AVAILABILITY
-            bool isAvailable = await IsStaffAvailableAsync(salonId,staff.StaffId,request.AppointmentDate,request.AppointmentTime,service.DurationMinutes);
+            // 5. FIND AVAILABLE STAFF
+            Staff? staff = null;
 
-            if (!isAvailable)
+            if (request.StaffId.HasValue)
             {
-                return new ApiResponse<AppointmentResDto>
+                // CUSTOMER SELECTED A SPECIFIC STAFF MEMBER
+                staff = await _context.StaffMembers
+                    .FirstOrDefaultAsync(s =>
+                        s.StaffId == request.StaffId.Value &&
+                        s.SalonId == salonId &&
+                        s.IsActive);
+
+                if (staff == null)
                 {
-                    Success = false,
-                    Message = "Staff already has an appointment during this time.",
-                    Data = null
-                };
+                    return new ApiResponse<AppointmentResDto>
+                    {
+                        Success = false,
+                        Message = "Selected staff member not found or inactive.",
+                        Data = null
+                    };
+                }
+
+                bool isAvailable = await IsStaffAvailableAsync(
+                    salonId,
+                    staff.StaffId,
+                    request.AppointmentDate,
+                    request.AppointmentTime,
+                    service.DurationMinutes);
+
+                if (!isAvailable)
+                {
+                    return new ApiResponse<AppointmentResDto>
+                    {
+                        Success = false,
+                        Message = "Selected staff member is not available at this time.",
+                        Data = null
+                    };
+                }
+            }
+            else
+            {
+                // ANY AVAILABLE STYLIST
+                var availableStaff = await _context.StaffMembers
+                    .Where(s => s.SalonId == salonId && s.IsActive)
+                    .OrderBy(s => s.StaffId)
+                    .ToListAsync();
+
+                foreach (var availableMember in availableStaff)
+                {
+                    bool isAvailable = await IsStaffAvailableAsync(
+                        salonId,
+                        availableMember.StaffId,
+                        request.AppointmentDate,
+                        request.AppointmentTime,
+                        service.DurationMinutes);
+
+                    if (isAvailable)
+                    {
+                        staff = availableMember;
+                        break;
+                    }
+                }
+
+                if (staff == null)
+                {
+                    return new ApiResponse<AppointmentResDto>
+                    {
+                        Success = false,
+                        Message = "No staff member is available at the selected time.",
+                        Data = null
+                    };
+                }
             }
 
-            // 7. FIND EXISTING CUSTOMER
-            var customer = await _context.Customers.FirstOrDefaultAsync(c => c.SalonId == salonId && c.Phone == customerPhone);
+            // 6. FIND EXISTING CUSTOMER
+            var customer = await _context.Customers
+                .FirstOrDefaultAsync(c =>
+                    c.SalonId == salonId &&
+                    c.Phone == customerPhone);
 
             if (customer != null && !customer.IsActive)
             {
@@ -191,13 +263,16 @@ namespace SalonSphere.Infrastructure.Services
                     CreatedAt = DateTime.UtcNow
                 };
             }
-            else if (!string.IsNullOrWhiteSpace(customerEmail) &&
-                     string.IsNullOrWhiteSpace(customer!.Email))
+            else
             {
-                customer.Email = customerEmail;
+                // Update email if customer provided one
+                if (!string.IsNullOrWhiteSpace(customerEmail))
+                {
+                    customer!.Email = customerEmail;
+                }
             }
 
-            // 8. CREATE APPOINTMENT USING TRANSACTION
+            // 7. CREATE APPOINTMENT USING TRANSACTION
             await using var transaction =
                 await _context.Database.BeginTransactionAsync();
 
@@ -212,20 +287,24 @@ namespace SalonSphere.Infrastructure.Services
                 var appointment = new Appointment
                 {
                     SalonId = salonId,
+
                     CustomerId = customer!.CustomerId,
                     CustomerName = customer.CustomerName,
                     CustomerPhone = customer.Phone,
                     CustomerEmail = customerEmail ?? customer.Email,
+
                     ServiceId = service.ServiceId,
-                    StaffId = staff.StaffId,
+                    StaffId = staff!.StaffId,
+
                     AppointmentDate = request.AppointmentDate.Date,
                     AppointmentTime = request.AppointmentTime,
 
-                    // PRICE IS TAKEN FROM DATABASE, NOT FRONTEND
+                    // Amount is always taken from database
                     Amount = service.Price,
 
                     Status = "Pending",
                     Notes = request.Notes?.Trim(),
+
                     CreatedAt = DateTime.UtcNow
                 };
 
@@ -235,9 +314,22 @@ namespace SalonSphere.Infrastructure.Services
 
                 await transaction.CommitAsync();
 
+                // Set navigation properties for response mapping
                 appointment.Service = service;
                 appointment.Staff = staff;
 
+                // SEND BOOKING EMAILS TO OWNER AND CUSTOMER
+                new Thread(async () =>
+                {
+                    try
+                    {
+                        await SendAppointmentBookingEmailsAsync(appointment);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"Booking email error: {ex.Message}");
+                    }
+                }).Start();
                 return new ApiResponse<AppointmentResDto>
                 {
                     Success = true,
@@ -251,7 +343,6 @@ namespace SalonSphere.Infrastructure.Services
                 throw;
             }
         }
-
 
 
         // GET ALL APPOINTMENTS
@@ -510,6 +601,20 @@ namespace SalonSphere.Infrastructure.Services
 
                 appointment.Service = service;
                 appointment.Staff = staff;
+
+                // SEND BOOKING EMAILS TO OWNER AND CUSTOMER
+                new Thread(async () =>
+                {
+                    try
+                    {
+                        await SendAppointmentBookingEmailsAsync(appointment);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"Booking email error: {ex.Message}");
+                    }
+                }).Start();
+
 
                 return new ApiResponse<AppointmentResDto>
                 {
@@ -889,5 +994,340 @@ namespace SalonSphere.Infrastructure.Services
                 CreatedAt = appointment.CreatedAt
             };
         }
+
+
+        private async Task SendAppointmentBookingEmailsAsync(Appointment appointment)
+        {
+            string? ownerEmail = _configuration["SalonSettings:OwnerEmail"];
+
+            string salonName = _configuration["SalonSettings:SalonName"]
+                ?? "SalonSphere";
+
+            string shortSalonName = _configuration["SalonSettings:ShortSalonName"]
+                ?? salonName;
+
+            string supportPhone = _configuration["SalonSettings:SupportPhone"]
+                ?? "Not available";
+
+            string salonAddress = _configuration["SalonSettings:Address"]
+                ?? "Not available";
+
+            string supportEmail = _configuration["SalonSettings:SupportEmail"]
+                ?? "Not available";
+
+            string customerEmail = appointment.CustomerEmail ?? "";
+
+            string customerName = appointment.CustomerName ?? "Valued Customer";
+            string customerPhone = appointment.CustomerPhone ?? "Not provided";
+
+            string serviceName = appointment.Service?.ServiceName
+                ?? "Not available";
+
+            string staffName = appointment.Staff?.FullName
+                ?? "Any Available Stylist";
+
+            string notes = string.IsNullOrWhiteSpace(appointment.Notes)
+                ? "No additional notes"
+                : appointment.Notes;
+
+            string formattedDate = appointment.AppointmentDate.ToString("dd MMM yyyy");
+
+            string formattedTime = DateTime.Today
+                .Add(appointment.AppointmentTime)
+                .ToString("hh:mm tt");
+
+            // HTML encode dynamic values.
+            string safeSalonName = System.Net.WebUtility.HtmlEncode(salonName);
+            string safeShortSalonName = System.Net.WebUtility.HtmlEncode(shortSalonName);
+            string safeCustomerName = System.Net.WebUtility.HtmlEncode(customerName);
+            string safeCustomerPhone = System.Net.WebUtility.HtmlEncode(customerPhone);
+            string safeCustomerEmail = System.Net.WebUtility.HtmlEncode(
+                string.IsNullOrWhiteSpace(customerEmail) ? "Not provided" : customerEmail);
+            string safeServiceName = System.Net.WebUtility.HtmlEncode(serviceName);
+            string safeStaffName = System.Net.WebUtility.HtmlEncode(staffName);
+            string safeNotes = System.Net.WebUtility.HtmlEncode(notes);
+            string safeAddress = System.Net.WebUtility.HtmlEncode(salonAddress);
+            string safeSupportPhone = System.Net.WebUtility.HtmlEncode(supportPhone);
+            string safeSupportEmail = System.Net.WebUtility.HtmlEncode(supportEmail);
+            string safeStatus = System.Net.WebUtility.HtmlEncode(appointment.Status ?? "Pending");
+
+            string amount = appointment.Amount.ToString("N2");
+
+            // Owner and customer email subjects.
+            string ownerSubject =
+                $"New Appointment Booking - #{appointment.AppointmentId}";
+
+            string customerSubject =
+                $"Appointment Booking Received - {salonName}";
+
+            // Booking status based message.
+            string customerMessage = string.Equals(
+                appointment.Status,
+                "Confirmed",
+                StringComparison.OrdinalIgnoreCase)
+                ? "Your appointment has been confirmed successfully. We look forward to welcoming you!"
+                : "We have received your appointment request. Our team will review it and update you shortly.";
+
+            string ownerMessage =
+                "A new appointment has been booked. Please review the booking details below in your salon dashboard.";
+
+            // Generic professional email template.
+            string emailBody = $@"
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset='UTF-8'>
+    <meta name='viewport' content='width=device-width, initial-scale=1.0'>
+</head>
+
+<body style='margin:0;padding:20px;background:#f4f6f9;
+             font-family:Arial,Helvetica,sans-serif;color:#263247;'>
+
+<div style='max-width:620px;margin:auto;background:#ffffff;
+            border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;'>
+
+    <!-- Header -->
+    <div style='background:#172b4d;padding:28px 24px;text-align:center;'>
+        <h1 style='margin:0;color:#ffffff;font-size:25px;'>
+            {safeSalonName}
+        </h1>
+
+        <p style='margin:10px 0 0;color:#d4af70;font-size:13px;
+                  letter-spacing:1px;'>
+            BEAUTY • CARE • CONFIDENCE
+        </p>
+    </div>
+
+    <!-- Email Content -->
+    <div style='padding:28px 25px 15px;'>
+
+        <h2 style='margin:0 0 15px;color:#172b4d;font-size:22px;'>
+            New Appointment Booking
+        </h2>
+
+        <p style='font-size:14px;line-height:1.7;color:#555;'>
+            Hello,
+            <br><br>
+            {ownerMessage}
+        </p>
+
+        <h3 style='color:#b18b4a;font-size:17px;
+                   border-bottom:2px solid #c9a96e;
+                   padding-bottom:10px;'>
+            Appointment Details
+        </h3>
+
+        <table style='width:100%;border-collapse:collapse;font-size:14px;'>
+
+            <tr>
+                <td style='padding:12px 8px;border-bottom:1px solid #eee;
+                           color:#777;width:42%;'>
+                    Booking ID
+                </td>
+                <td style='padding:12px 8px;border-bottom:1px solid #eee;
+                           color:#172b4d;font-weight:bold;'>
+                    #{appointment.AppointmentId}
+                </td>
+            </tr>
+
+            <tr>
+                <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
+                    Customer Name
+                </td>
+                <td style='padding:12px 8px;border-bottom:1px solid #eee;'>
+                    {safeCustomerName}
+                </td>
+            </tr>
+
+            <tr>
+                <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
+                    Phone
+                </td>
+                <td style='padding:12px 8px;border-bottom:1px solid #eee;'>
+                    {safeCustomerPhone}
+                </td>
+            </tr>
+
+            <tr>
+                <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
+                    Email
+                </td>
+                <td style='padding:12px 8px;border-bottom:1px solid #eee;'>
+                    {safeCustomerEmail}
+                </td>
+            </tr>
+
+            <tr>
+                <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
+                    Service
+                </td>
+                <td style='padding:12px 8px;border-bottom:1px solid #eee;'>
+                    {safeServiceName}
+                </td>
+            </tr>
+
+            <tr>
+                <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
+                    Stylist
+                </td>
+                <td style='padding:12px 8px;border-bottom:1px solid #eee;'>
+                    {safeStaffName}
+                </td>
+            </tr>
+
+            <tr>
+                <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
+                    Date
+                </td>
+                <td style='padding:12px 8px;border-bottom:1px solid #eee;'>
+                    {formattedDate}
+                </td>
+            </tr>
+
+            <tr>
+                <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
+                    Time
+                </td>
+                <td style='padding:12px 8px;border-bottom:1px solid #eee;'>
+                    {formattedTime}
+                </td>
+            </tr>
+
+            <tr>
+                <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
+                    Amount
+                </td>
+                <td style='padding:12px 8px;border-bottom:1px solid #eee;
+                           color:#172b4d;font-weight:bold;'>
+                    &#8377;{amount}
+                </td>
+            </tr>
+
+            <tr>
+                <td style='padding:12px 8px;color:#777;'>
+                    Status
+                </td>
+                <td style='padding:12px 8px;color:#b18b4a;font-weight:bold;'>
+                    {safeStatus}
+                </td>
+            </tr>
+
+        </table>
+
+        <!-- Additional Notes -->
+        <div style='margin-top:20px;padding:15px;
+                    background:#f8f9fb;border-radius:8px;'>
+
+            <h4 style='margin:0 0 8px;color:#172b4d;'>
+                Additional Notes
+            </h4>
+
+            <p style='margin:0;font-size:13px;line-height:1.6;color:#666;'>
+                {safeNotes}
+            </p>
+        </div>
+
+        <p style='margin-top:25px;font-size:14px;
+                  line-height:1.7;color:#555;'>
+            Please review and manage this appointment in your
+            {safeShortSalonName} dashboard.
+        </p>
+
+    </div>
+
+    <!-- Contact Footer -->
+    <div style='background:#172b4d;padding:23px 25px;
+                text-align:center;color:#ffffff;'>
+
+        <h3 style='margin:0 0 12px;color:#d4af70;font-size:17px;'>
+            Salon Contact Details
+        </h3>
+
+        <p style='margin:7px 0;font-size:13px;color:#ffffff;'>
+            Phone:
+            <a href='tel:{safeSupportPhone}'
+               style='color:#ffffff;text-decoration:none;'>
+                {safeSupportPhone}
+            </a>
+        </p>
+
+        <p style='margin:7px 0;font-size:13px;color:#ffffff;'>
+            Email:
+            <a href='mailto:{safeSupportEmail}'
+               style='color:#ffffff;text-decoration:none;'>
+                {safeSupportEmail}
+            </a>
+        </p>
+
+        <p style='margin:12px 0 0;font-size:12px;
+                  line-height:1.6;color:#d5d9e0;'>
+            {safeAddress}
+        </p>
+
+        <div style='border-top:1px solid #40516b;
+                    margin-top:20px;padding-top:15px;'>
+
+            <p style='margin:0;font-size:11px;color:#cbd2dc;'>
+                Thank you for choosing {safeSalonName}.
+            </p>
+
+        </div>
+    </div>
+
+</div>
+</body>
+</html>";
+
+            // 1. SEND EMAIL TO OWNER
+            if (!string.IsNullOrWhiteSpace(ownerEmail))
+            {
+                try
+                {
+                    await _emailService.SendEmailAsync(
+                        ownerEmail,
+                        ownerSubject,
+                        emailBody
+                    );
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Owner booking email failed: {ex.Message}");
+                }
+            }
+
+            // 2. SEND EMAIL TO CUSTOMER IF AVAILABLE
+            if (!string.IsNullOrWhiteSpace(customerEmail))
+            {
+                try
+                {
+                    string customerEmailBody = emailBody
+                        .Replace("New Appointment Booking", "Your Appointment Details")
+                        .Replace(
+                            ownerMessage,
+                            System.Net.WebUtility.HtmlEncode(customerMessage)
+                        )
+                        .Replace(
+                            "Hello,",
+                            $"Hello {safeCustomerName},"
+                        )
+                        .Replace(
+                            $"Please review and manage this appointment in your {safeShortSalonName} dashboard.",
+                            "If you have any questions or need to make changes to your appointment, please contact us."
+                        );
+
+                    await _emailService.SendEmailAsync(
+                        customerEmail,
+                        customerSubject,
+                        customerEmailBody
+                    );
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Customer booking email failed: {ex.Message}");
+                }
+            }
+        }
+
+
     }
 }

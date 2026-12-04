@@ -13,5 +13,6 @@ namespace SalonSphere.Application.Interfaces
         Task<ApiResponse<IEnumerable<DesignationResDto>>> GetDesignationsAsync();
         Task<ApiResponse<List<GalleryResponseDto>>> GetPublicGalleryAsync();
         Task<ApiResponse<List<ServiceResDto>>> GetPublicServicesAsync();
+        Task<ApiResponse<List<PublicStaffResDto>>> GetPublicStaffAsync();
     }
 }
