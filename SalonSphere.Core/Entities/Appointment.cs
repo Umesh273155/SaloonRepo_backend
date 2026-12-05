@@ -21,7 +21,9 @@ namespace SalonSphere.Core.Entities
         public TimeSpan AppointmentTime { get; set; }
 
         public decimal Amount { get; set; }
-
+        public decimal OriginalAmount { get; set; }
+        public decimal DiscountAmount { get; set; } = 0;
+        public decimal FinalAmount { get; set; }
         public string Status { get; set; } = "Pending";
 
         public string? Notes { get; set; }

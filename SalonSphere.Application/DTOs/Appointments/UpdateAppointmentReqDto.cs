@@ -7,10 +7,7 @@ namespace SalonSphere.Application.DTOs
     {
         public int? CustomerId { get; set; }
 
-        public string? CustomerName { get; set; }
-
-        [EmailAddress]
-        [StringLength(254)]
+        public string? CustomerName { get; set; }  
         public string? CustomerPhone { get; set; }
         public string? CustomerEmail { get; set; }
 

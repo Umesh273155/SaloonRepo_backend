@@ -9,7 +9,6 @@ namespace SalonSphere.Application.DTOs
         public int? CustomerId { get; set; }
 
         public string? CustomerName { get; set; }
-
         public string? CustomerPhone { get; set; }
         public string? CustomerEmail { get; set; }
 

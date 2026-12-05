@@ -2,10 +2,7 @@
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using SalonSphere.Core.Entities;
 
-using System;
-using System.Collections.Generic;
-using System.Reflection.Emit;
-using System.Text;
+
 
 namespace SalonSphere.Infrastructure.Data.Configurations
 {
@@ -17,27 +14,61 @@ namespace SalonSphere.Infrastructure.Data.Configurations
 
             builder.HasKey(a => a.AppointmentId);
 
-            builder.Property(a => a.CustomerName).IsRequired().HasMaxLength(150);
+            builder.Property(a => a.CustomerName)
+                .IsRequired()
+                .HasMaxLength(150);
 
-            builder.Property(a => a.CustomerPhone).IsRequired().HasMaxLength(15);
+            builder.Property(a => a.CustomerPhone)
+                .IsRequired()
+                .HasMaxLength(15);
 
-            builder.Property(a => a.CustomerEmail).HasMaxLength(254).IsRequired(false);
+            builder.Property(a => a.CustomerEmail)
+                .HasMaxLength(254)
+                .IsRequired(false);
 
-            builder.Property(a => a.Amount).HasPrecision(10, 2);
+            builder.Property(a => a.Amount)
+                .HasPrecision(10, 2);
 
-            builder.Property(a => a.Status).IsRequired().HasMaxLength(30).HasDefaultValue("Pending");
+            builder.Property(a => a.OriginalAmount)
+                .HasPrecision(10, 2)
+                .HasDefaultValue(0);
 
-            builder.Property(a => a.Notes).HasMaxLength(500);
+            builder.Property(a => a.DiscountAmount)
+                .HasPrecision(10, 2)
+                .HasDefaultValue(0);
 
-            builder.Property(s => s.CreatedAt).IsRequired().ValueGeneratedNever();
+            builder.Property(a => a.Status)
+                .IsRequired()
+                .HasMaxLength(30)
+                .HasDefaultValue("Pending");
 
-            builder.HasOne(a => a.Customer).WithMany(c => c.Appointments).HasForeignKey(a => a.CustomerId).OnDelete(DeleteBehavior.SetNull);
+            builder.Property(a => a.Notes)
+                .HasMaxLength(500);
 
-            builder.HasOne(a => a.Salon).WithMany().HasForeignKey(a => a.SalonId).OnDelete(DeleteBehavior.Restrict);
+            builder.Property(s => s.CreatedAt)
+                .IsRequired()
+                .ValueGeneratedNever();
 
-            builder.HasOne(a => a.Service).WithMany().HasForeignKey(a => a.ServiceId).OnDelete(DeleteBehavior.Restrict);
+            builder.HasOne(a => a.Customer)
+                .WithMany(c => c.Appointments)
+                .HasForeignKey(a => a.CustomerId)
+                .OnDelete(DeleteBehavior.SetNull);
 
-            builder.HasOne(a => a.Staff).WithMany().HasForeignKey(a => a.StaffId).OnDelete(DeleteBehavior.Restrict);
+            builder.HasOne(a => a.Salon)
+                .WithMany()
+                .HasForeignKey(a => a.SalonId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            builder.HasOne(a => a.Service)
+                .WithMany()
+                .HasForeignKey(a => a.ServiceId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            builder.HasOne(a => a.Staff)
+                .WithMany()
+                .HasForeignKey(a => a.StaffId)
+                .OnDelete(DeleteBehavior.Restrict);
+
             builder.HasIndex(a => new
             {
                 a.SalonId,
@@ -50,7 +81,6 @@ namespace SalonSphere.Infrastructure.Data.Configurations
                 a.AppointmentDate,
                 a.AppointmentTime
             });
-
         }
     }
 }

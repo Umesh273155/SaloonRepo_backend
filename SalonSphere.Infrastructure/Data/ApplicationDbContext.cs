@@ -20,7 +20,7 @@ namespace SalonSphere.Infrastructure.Data
         public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
         public DbSet<SalonBusinessHour> SalonBusinessHours { get; set; }
         public DbSet<AppointmentPreference> AppointmentPreferences => Set<AppointmentPreference>();
-        public DbSet<SalonNotificationPreference> SalonNotificationPreferences { get; set; }     
+        public DbSet<SalonNotificationPreference> SalonNotificationPreferences { get; set; }
         public DbSet<Appointment> Appointments => Set<Appointment>();
         public DbSet<Service> Services { get; set; }
         public DbSet<ServiceCategory> ServiceCategories => Set<ServiceCategory>();
@@ -31,11 +31,11 @@ namespace SalonSphere.Infrastructure.Data
         public DbSet<Payment> Payments => Set<Payment>();
         public DbSet<Refund> Refunds => Set<Refund>();
         public DbSet<GalleryMedia> GalleryMedia => Set<GalleryMedia>();
-     
+        public DbSet<Coupon> Coupons => Set<Coupon>();
+        public DbSet<CouponUsage> CouponUsages => Set<CouponUsage>();
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
-
             modelBuilder.ApplyConfigurationsFromAssembly(typeof(ApplicationDbContext).Assembly);
         }
     }
