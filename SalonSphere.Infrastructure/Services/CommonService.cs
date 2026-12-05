@@ -158,5 +158,54 @@ namespace SalonSphere.Infrastructure.Services
             };
         }
 
+
+        public async Task<ApiResponse<List<PublicStaffResDto>>> GetPublicStaffAsync()
+        {
+            try
+            {
+                int salonId = _configuration.GetValue<int>("SalonSettings:SalonId");
+
+                if (salonId <= 0)
+                {
+                    return new ApiResponse<List<PublicStaffResDto>>
+                    {
+                        Success = false,
+                        Message = "Salon configuration is missing.",
+                        Data = new List<PublicStaffResDto>()
+                    };
+                }
+
+                var staff = await _context.StaffMembers
+                    .AsNoTracking()
+                    .Include(x => x.Designation)
+                    .Where(x => x.SalonId == salonId && x.IsActive)
+                    .OrderBy(x => x.FullName)
+                    .Select(x => new PublicStaffResDto
+                    {
+                        StaffId = x.StaffId,
+                        FullName = x.FullName,
+                        Designation = x.Designation.DesignationName,
+                        ProfileImage = x.ProfileImage
+                    })
+                    .ToListAsync();
+
+                return new ApiResponse<List<PublicStaffResDto>>
+                {
+                    Success = true,
+                    Message = "Staff fetched successfully.",
+                    Data = staff
+                };
+            }
+            catch (Exception)
+            {
+                return new ApiResponse<List<PublicStaffResDto>>
+                {
+                    Success = false,
+                    Message = "Unable to fetch staff.",
+                    Data = new List<PublicStaffResDto>()
+                };
+            }
+        }
+
     }
 }

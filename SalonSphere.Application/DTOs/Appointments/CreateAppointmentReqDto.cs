@@ -15,8 +15,8 @@ namespace SalonSphere.Application.DTOs
         [Range(1, int.MaxValue)]
         public int ServiceId { get; set; }
 
-        [Range(1, int.MaxValue)]
-        public int StaffId { get; set; }
+        // Null means Any Available Stylist
+        public int? StaffId { get; set; }
 
         [Required]
         public DateTime AppointmentDate { get; set; }

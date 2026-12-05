@@ -21,8 +21,7 @@ namespace SalonSphere.Application.DTOs.Appointments
         [Range(1, int.MaxValue)]
         public int ServiceId { get; set; }
 
-        [Range(1, int.MaxValue)]
-        public int StaffId { get; set; }
+        public int? StaffId { get; set; }
 
         [Required]
         public DateTime AppointmentDate { get; set; }
