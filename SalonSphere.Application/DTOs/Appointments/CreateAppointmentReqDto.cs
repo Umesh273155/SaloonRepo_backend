@@ -12,6 +12,9 @@ namespace SalonSphere.Application.DTOs
         public string? CustomerPhone { get; set; }
         public string? CustomerEmail { get; set; }
 
+        [StringLength(50)]
+        public string? CouponCode { get; set; }
+
         [Range(1, int.MaxValue)]
         public int ServiceId { get; set; }
 

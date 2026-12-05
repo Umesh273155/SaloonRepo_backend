@@ -21,6 +21,8 @@ namespace SalonSphere.Application.DTOs.Appointments
         [Range(1, int.MaxValue)]
         public int ServiceId { get; set; }
 
+        [StringLength(50)]
+        public string? CouponCode { get; set; }
         public int? StaffId { get; set; }
 
         [Required]

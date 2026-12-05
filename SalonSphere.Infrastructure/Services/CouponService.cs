@@ -292,7 +292,10 @@ namespace SalonSphere.Infrastructure.Services
 
         // APPLY COUPON AND RECORD USAGE
         // CALL THIS METHOD INSIDE APPOINTMENT TRANSACTION
-        public async Task<ApiResponse<bool>> ApplyCouponToAppointmentAsync(int salonId,string couponCode,Appointment appointment)
+        public async Task<ApiResponse<bool>> ApplyCouponToAppointmentAsync(
+            int salonId,
+            string couponCode,
+            Appointment appointment)
         {
             var request = new ValidateCouponRequestDto
             {
@@ -315,10 +318,23 @@ namespace SalonSphere.Infrastructure.Services
                 };
             }
 
-            var coupon = await _context.Coupons.FirstAsync(c => c.CouponId == validation.CouponId.Value && c.SalonId == salonId);
+            var coupon = await _context.Coupons.FirstOrDefaultAsync(c =>
+                c.CouponId == validation.CouponId.Value &&
+                c.SalonId == salonId);
+
+            if (coupon == null)
+            {
+                return new ApiResponse<bool>
+                {
+                    Success = false,
+                    Message = "Coupon not found.",
+                    Data = false
+                };
+            }
 
             appointment.OriginalAmount = validation.OriginalAmount;
             appointment.DiscountAmount = validation.DiscountAmount;
+            appointment.FinalAmount = validation.FinalAmount;
             appointment.Amount = validation.FinalAmount;
 
             _context.CouponUsages.Add(new CouponUsage

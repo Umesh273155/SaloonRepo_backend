@@ -17,6 +17,7 @@ namespace SalonSphere.Infrastructure.Services
         private readonly IHttpContextAccessor _httpContextAccessor;
         private readonly IConfiguration _configuration;
         private readonly IEmailService _emailService;
+        private readonly ICouponService _couponService;
         private static readonly string[] ValidStatuses =
        {
             "Pending",
@@ -25,12 +26,13 @@ namespace SalonSphere.Infrastructure.Services
             "Cancelled"
         };
 
-        public AppointmentService(ApplicationDbContext context, IHttpContextAccessor httpContextAccessor, IConfiguration configuration, IEmailService emailService)
+        public AppointmentService(ApplicationDbContext context, IHttpContextAccessor httpContextAccessor, IConfiguration configuration, IEmailService emailService, ICouponService couponService)
         {
             _context = context;
             _httpContextAccessor = httpContextAccessor;
             _configuration = configuration;
             _emailService = emailService;
+            _couponService = couponService;
         }
 
         // GET LOGGED-IN USER SALON ID
@@ -72,8 +74,7 @@ namespace SalonSphere.Infrastructure.Services
             }
 
             // 2. VALIDATE CUSTOMER DETAILS
-            if (string.IsNullOrWhiteSpace(request.CustomerName) ||
-                string.IsNullOrWhiteSpace(request.CustomerPhone))
+            if (string.IsNullOrWhiteSpace(request.CustomerName) || string.IsNullOrWhiteSpace(request.CustomerPhone))
             {
                 return new ApiResponse<AppointmentResDto>
                 {
@@ -273,8 +274,7 @@ namespace SalonSphere.Infrastructure.Services
             }
 
             // 7. CREATE APPOINTMENT USING TRANSACTION
-            await using var transaction =
-                await _context.Database.BeginTransactionAsync();
+            await using var transaction = await _context.Database.BeginTransactionAsync();
 
             try
             {
@@ -299,7 +299,10 @@ namespace SalonSphere.Infrastructure.Services
                     AppointmentDate = request.AppointmentDate.Date,
                     AppointmentTime = request.AppointmentTime,
 
-                    // Amount is always taken from database
+                    // Original service price
+                    OriginalAmount = service.Price,
+                    DiscountAmount = 0,
+                    FinalAmount = service.Price,
                     Amount = service.Price,
 
                     Status = "Pending",
@@ -308,9 +311,32 @@ namespace SalonSphere.Infrastructure.Services
                     CreatedAt = DateTime.UtcNow
                 };
 
+                // Add appointment to context before applying coupon.
+                // CouponUsage and Appointment will be saved together.
                 _context.Appointments.Add(appointment);
 
-                await _context.SaveChangesAsync();
+                // APPLY COUPON IF PROVIDED
+                if (!string.IsNullOrWhiteSpace(request.CouponCode))
+                {
+                    var couponResult = await _couponService.ApplyCouponToAppointmentAsync(salonId, request.CouponCode.Trim(), appointment);
+
+                    if (!couponResult.Success)
+                    {
+                        await transaction.RollbackAsync();
+
+                        return new ApiResponse<AppointmentResDto>
+                        {
+                            Success = false,
+                            Message = couponResult.Message,
+                            Data = null
+                        };
+                    }
+                }
+                else
+                {
+                    // No coupon applied
+                    await _context.SaveChangesAsync();
+                }
 
                 await transaction.CommitAsync();
 
@@ -323,18 +349,19 @@ namespace SalonSphere.Infrastructure.Services
                 {
                     try
                     {
-                        await SendAppointmentBookingEmailsAsync(appointment);
+                        await SendAppointmentBookingEmailsAsync(appointment, request.CouponCode);
                     }
                     catch (Exception ex)
                     {
                         Console.WriteLine($"Booking email error: {ex.Message}");
                     }
                 }).Start();
+
                 return new ApiResponse<AppointmentResDto>
                 {
                     Success = true,
                     Message = "Your appointment has been booked successfully.",
-                    Data = MapAppointment(appointment)
+                    Data = (await MapAppointmentsWithDetailsAsync(new List<Appointment> { appointment })).First()
                 };
             }
             catch
@@ -396,9 +423,12 @@ namespace SalonSphere.Infrastructure.Services
                 query = query.Where(a => a.StaffId == staffId.Value);
             }
 
-            var appointments = await query.OrderBy(a => a.AppointmentDate).ThenBy(a => a.AppointmentTime).ToListAsync();
+            var appointments = await query
+                 .OrderBy(a => a.AppointmentDate)
+                 .ThenBy(a => a.AppointmentTime)
+                 .ToListAsync();
 
-            var result = appointments.Select(MapAppointment).ToList();
+            var result = await MapAppointmentsWithDetailsAsync(appointments);
 
             return new ApiResponse<List<AppointmentResDto>>
             {
@@ -433,7 +463,7 @@ namespace SalonSphere.Infrastructure.Services
             {
                 Success = true,
                 Message = "Appointment retrieved successfully.",
-                Data = MapAppointment(appointment)
+                Data = (await MapAppointmentsWithDetailsAsync(new List<Appointment> { appointment })).First()
             };
         }
 
@@ -579,22 +609,57 @@ namespace SalonSphere.Infrastructure.Services
                 var appointment = new Appointment
                 {
                     SalonId = salonId,
+
                     CustomerId = customer.CustomerId,
                     CustomerName = customer.CustomerName,
                     CustomerPhone = customer.Phone,
-                    CustomerEmail = string.IsNullOrWhiteSpace(request.CustomerEmail) ? customer.Email : request.CustomerEmail.Trim(),
+
+                    CustomerEmail = string.IsNullOrWhiteSpace(request.CustomerEmail)
+                        ? customer.Email
+                        : request.CustomerEmail.Trim(),
+
                     ServiceId = service.ServiceId,
                     StaffId = staff.StaffId,
+
                     AppointmentDate = request.AppointmentDate.Date,
                     AppointmentTime = request.AppointmentTime,
+
+                    // Admin-entered amount is the original amount
+                    OriginalAmount = request.Amount,
+                    DiscountAmount = 0,
+                    FinalAmount = request.Amount,
                     Amount = request.Amount,
+
                     Status = "Pending",
                     Notes = request.Notes?.Trim(),
+
                     CreatedAt = DateTime.UtcNow
                 };
 
                 _context.Appointments.Add(appointment);
-                await _context.SaveChangesAsync();
+
+                // APPLY COUPON IF PROVIDED
+                if (!string.IsNullOrWhiteSpace(request.CouponCode))
+                {
+                    var couponResult = await _couponService.ApplyCouponToAppointmentAsync(salonId, request.CouponCode.Trim(), appointment);
+
+                    if (!couponResult.Success)
+                    {
+                        await transaction.RollbackAsync();
+
+                        return new ApiResponse<AppointmentResDto>
+                        {
+                            Success = false,
+                            Message = couponResult.Message,
+                            Data = null
+                        };
+                    }
+                }
+                else
+                {
+                    // No coupon applied
+                    await _context.SaveChangesAsync();
+                }
 
                 // COMMIT TRANSACTION
                 await transaction.CommitAsync();
@@ -607,7 +672,7 @@ namespace SalonSphere.Infrastructure.Services
                 {
                     try
                     {
-                        await SendAppointmentBookingEmailsAsync(appointment);
+                        await SendAppointmentBookingEmailsAsync(appointment,request.CouponCode);
                     }
                     catch (Exception ex)
                     {
@@ -615,12 +680,11 @@ namespace SalonSphere.Infrastructure.Services
                     }
                 }).Start();
 
-
                 return new ApiResponse<AppointmentResDto>
                 {
                     Success = true,
                     Message = "Appointment created successfully.",
-                    Data = MapAppointment(appointment)
+                    Data = (await MapAppointmentsWithDetailsAsync(new List<Appointment> { appointment })).First()
                 };
             }
             catch (DbUpdateException ex)
@@ -629,7 +693,6 @@ namespace SalonSphere.Infrastructure.Services
 
                 var errorMessage = ex.InnerException?.Message ?? ex.Message;
                 Console.WriteLine("DATABASE ERROR: " + errorMessage);
-
                 throw;
             }
             catch
@@ -775,7 +838,7 @@ namespace SalonSphere.Infrastructure.Services
             {
                 Success = true,
                 Message = "Appointment updated successfully.",
-                Data = MapAppointment(appointment)
+                Data = (await MapAppointmentsWithDetailsAsync(new List<Appointment> { appointment })).First()
             };
         }
 
@@ -995,8 +1058,89 @@ namespace SalonSphere.Infrastructure.Services
             };
         }
 
+        // MAP APPOINTMENTS WITH COUPON AND PAYMENT DETAILS
+        private async Task<List<AppointmentResDto>> MapAppointmentsWithDetailsAsync(List<Appointment> appointments)
+        {
+            if (appointments.Count == 0)
+                return new List<AppointmentResDto>();
 
-        private async Task SendAppointmentBookingEmailsAsync(Appointment appointment)
+            var appointmentIds = appointments
+                .Select(a => a.AppointmentId)
+                .ToList();
+
+            // 1. GET COUPON DETAILS
+            var couponUsages = await _context.CouponUsages
+                .AsNoTracking()
+                .Include(c => c.Coupon)
+                .Where(c => appointmentIds.Contains(c.AppointmentId))
+                .ToListAsync();
+
+            var couponDictionary = couponUsages
+                .GroupBy(c => c.AppointmentId)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.OrderByDescending(c => c.UsedAt).First()
+                );
+
+            // 2. GET PAYMENT DETAILS WITH REFUNDS
+            var payments = await _context.Payments
+                .AsNoTracking()
+                .Include(p => p.Refunds)
+                .Where(p =>
+                    appointmentIds.Contains(p.AppointmentId) &&
+                    p.Status != "Pending")
+                .ToListAsync();
+
+            // 3. CALCULATE NET AMOUNT PAID AFTER REFUNDS
+            var paymentDictionary = payments
+                .GroupBy(p => p.AppointmentId)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.Sum(p =>
+                    {
+                        decimal totalRefunded = p.Refunds.Sum(r => r.RefundAmount);
+
+                        return Math.Max(0, p.Amount - totalRefunded);
+                    })
+                );
+
+            // 4. MAP APPOINTMENTS
+            var result = appointments.Select(appointment =>
+            {
+                var dto = MapAppointment(appointment);
+
+                // Appointment amount breakdown
+                dto.OriginalAmount = appointment.OriginalAmount;
+                dto.DiscountAmount = appointment.DiscountAmount;
+                dto.FinalAmount = appointment.FinalAmount;
+
+                // Coupon details
+                if (couponDictionary.TryGetValue(
+                    appointment.AppointmentId, out var couponUsage))
+                {
+                    dto.CouponCode = couponUsage.CouponCode;
+                    dto.CouponDiscountType = couponUsage.Coupon.DiscountType;
+                    dto.CouponDiscountValue = couponUsage.Coupon.DiscountValue;
+                }
+
+                // Payment details
+                paymentDictionary.TryGetValue(
+                    appointment.AppointmentId, out decimal amountPaid);
+
+                dto.AmountPaid = amountPaid;
+
+                dto.BalanceDue = Math.Max(
+                    0,
+                    dto.FinalAmount - dto.AmountPaid
+                );
+
+                return dto;
+
+            }).ToList();
+
+            return result;
+        }
+        private async Task SendAppointmentBookingEmailsAsync(Appointment appointment, string? couponCode = null)
         {
             string? ownerEmail = _configuration["SalonSettings:OwnerEmail"];
 
@@ -1051,243 +1195,286 @@ namespace SalonSphere.Infrastructure.Services
             string safeSupportEmail = System.Net.WebUtility.HtmlEncode(supportEmail);
             string safeStatus = System.Net.WebUtility.HtmlEncode(appointment.Status ?? "Pending");
 
-            string amount = appointment.Amount.ToString("N2");
+            // =========================================
+            // BOOKING AMOUNT & COUPON BREAKDOWN
+            // =========================================
+
+            // Old appointments ke liye fallback
+            decimal serviceAmount =
+                appointment.OriginalAmount > 0
+                    ? appointment.OriginalAmount
+                    : appointment.Amount;
+
+            decimal finalAmount =
+                appointment.FinalAmount > 0
+                    ? appointment.FinalAmount
+                    : appointment.Amount;
+
+            decimal discountAmount = appointment.DiscountAmount;
+
+            string safeCouponCode = System.Net.WebUtility.HtmlEncode(couponCode?.Trim() ?? "");
+
+            // Service Amount row
+            string amountDetailsHtml = $@"
+                                        <tr>
+                                            <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
+                                                Service Amount
+                                            </td>
+                                            <td style='padding:12px 8px;border-bottom:1px solid #eee;
+                                                       color:#172b4d;'>
+                                                &#8377;{serviceAmount:N2}
+                                            </td>
+                                        </tr>";
+
+            // Coupon Code row - only if coupon applied
+            if (!string.IsNullOrWhiteSpace(couponCode))
+            {
+                amountDetailsHtml += $@"
+                                        <tr>
+                                            <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
+                                                Coupon Code
+                                            </td>
+                                            <td style='padding:12px 8px;border-bottom:1px solid #eee;
+                                                       color:#16803c;font-weight:bold;'>
+                                                {safeCouponCode}
+                                            </td>
+                                        </tr>";
+            }
+
+            // Discount row - only if discount applied
+            if (discountAmount > 0)
+            {
+                amountDetailsHtml += $@"
+                                        <tr>
+                                            <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
+                                                Discount
+                                            </td>
+                                            <td style='padding:12px 8px;border-bottom:1px solid #eee;
+                                                       color:#16803c;font-weight:bold;'>
+                                                - &#8377;{discountAmount:N2}
+                                            </td>
+                                        </tr>";
+            }
+
+            // Final Booking Amount
+            amountDetailsHtml += $@"
+                                        <tr>
+                                            <td style='padding:12px 8px;border-bottom:1px solid #eee;
+                                                       color:#172b4d;font-weight:bold;'>
+                                                Final Booking Amount
+                                            </td>
+                                            <td style='padding:12px 8px;border-bottom:1px solid #eee;
+                                                       color:#172b4d;font-weight:bold;'>
+                                                &#8377;{finalAmount:N2}
+                                            </td>
+                                        </tr>";
 
             // Owner and customer email subjects.
-            string ownerSubject =
-                $"New Appointment Booking - #{appointment.AppointmentId}";
+            string ownerSubject = $"New Appointment Booking - #{appointment.AppointmentId}";
 
-            string customerSubject =
-                $"Appointment Booking Received - {salonName}";
+            string customerSubject = $"Appointment Booking Received - {salonName}";
 
             // Booking status based message.
-            string customerMessage = string.Equals(
-                appointment.Status,
-                "Confirmed",
-                StringComparison.OrdinalIgnoreCase)
+            string customerMessage = string.Equals(appointment.Status, "Confirmed", StringComparison.OrdinalIgnoreCase)
                 ? "Your appointment has been confirmed successfully. We look forward to welcoming you!"
                 : "We have received your appointment request. Our team will review it and update you shortly.";
 
-            string ownerMessage =
-                "A new appointment has been booked. Please review the booking details below in your salon dashboard.";
+            string ownerMessage = "A new appointment has been booked. Please review the booking details below in your salon dashboard.";
 
             // Generic professional email template.
             string emailBody = $@"
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset='UTF-8'>
-    <meta name='viewport' content='width=device-width, initial-scale=1.0'>
-</head>
+                        <!DOCTYPE html>
+                        <html>
+                        <head>
+                            <meta charset='UTF-8'>
+                            <meta name='viewport' content='width=device-width, initial-scale=1.0'>
+                        </head>
 
-<body style='margin:0;padding:20px;background:#f4f6f9;
-             font-family:Arial,Helvetica,sans-serif;color:#263247;'>
+                        <body style='margin:0;padding:20px;background:#f4f6f9;
+                                     font-family:Arial,Helvetica,sans-serif;color:#263247;'>
 
-<div style='max-width:620px;margin:auto;background:#ffffff;
-            border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;'>
+                        <div style='max-width:620px;margin:auto;background:#ffffff;
+                                    border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;'>
 
-    <!-- Header -->
-    <div style='background:#172b4d;padding:28px 24px;text-align:center;'>
-        <h1 style='margin:0;color:#ffffff;font-size:25px;'>
-            {safeSalonName}
-        </h1>
+                            <!-- Header -->
+                            <div style='background:#172b4d;padding:28px 24px;text-align:center;'>
+                                <h1 style='margin:0;color:#ffffff;font-size:25px;'>
+                                    {safeSalonName}
+                                </h1>
 
-        <p style='margin:10px 0 0;color:#d4af70;font-size:13px;
-                  letter-spacing:1px;'>
-            BEAUTY • CARE • CONFIDENCE
-        </p>
-    </div>
+                                <p style='margin:10px 0 0;color:#d4af70;font-size:13px;
+                                          letter-spacing:1px;'>
+                                    BEAUTY • CARE • CONFIDENCE
+                                </p>
+                            </div>
 
-    <!-- Email Content -->
-    <div style='padding:28px 25px 15px;'>
+                            <!-- Email Content -->
+                            <div style='padding:28px 25px 15px;'>
 
-        <h2 style='margin:0 0 15px;color:#172b4d;font-size:22px;'>
-            New Appointment Booking
-        </h2>
+                                <h2 style='margin:0 0 15px;color:#172b4d;font-size:22px;'>
+                                    New Appointment Booking
+                                </h2>
 
-        <p style='font-size:14px;line-height:1.7;color:#555;'>
-            Hello,
-            <br><br>
-            {ownerMessage}
-        </p>
+                                <p style='font-size:14px;line-height:1.7;color:#555;'>
+                                    Hello,
+                                    <br><br>
+                                    {ownerMessage}
+                                </p>
 
-        <h3 style='color:#b18b4a;font-size:17px;
-                   border-bottom:2px solid #c9a96e;
-                   padding-bottom:10px;'>
-            Appointment Details
-        </h3>
+                                <h3 style='color:#b18b4a;font-size:17px;
+                                           border-bottom:2px solid #c9a96e;
+                                           padding-bottom:10px;'>
+                                    Appointment Details
+                                </h3>
 
-        <table style='width:100%;border-collapse:collapse;font-size:14px;'>
+                                <table style='width:100%;border-collapse:collapse;font-size:14px;'>
 
-            <tr>
-                <td style='padding:12px 8px;border-bottom:1px solid #eee;
-                           color:#777;width:42%;'>
-                    Booking ID
-                </td>
-                <td style='padding:12px 8px;border-bottom:1px solid #eee;
-                           color:#172b4d;font-weight:bold;'>
-                    #{appointment.AppointmentId}
-                </td>
-            </tr>
+                                    <tr>
+                                        <td style='padding:12px 8px;border-bottom:1px solid #eee;
+                                                   color:#777;width:42%;'>
+                                            Booking ID
+                                        </td>
+                                        <td style='padding:12px 8px;border-bottom:1px solid #eee;
+                                                   color:#172b4d;font-weight:bold;'>
+                                            #{appointment.AppointmentId}
+                                        </td>
+                                    </tr>
 
-            <tr>
-                <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
-                    Customer Name
-                </td>
-                <td style='padding:12px 8px;border-bottom:1px solid #eee;'>
-                    {safeCustomerName}
-                </td>
-            </tr>
+                                    <tr>
+                                        <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
+                                            Customer Name
+                                        </td>
+                                        <td style='padding:12px 8px;border-bottom:1px solid #eee;'>
+                                            {safeCustomerName}
+                                        </td>
+                                    </tr>
 
-            <tr>
-                <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
-                    Phone
-                </td>
-                <td style='padding:12px 8px;border-bottom:1px solid #eee;'>
-                    {safeCustomerPhone}
-                </td>
-            </tr>
+                                    <tr>
+                                        <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
+                                            Phone
+                                        </td>
+                                        <td style='padding:12px 8px;border-bottom:1px solid #eee;'>
+                                            {safeCustomerPhone}
+                                        </td>
+                                    </tr>
 
-            <tr>
-                <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
-                    Email
-                </td>
-                <td style='padding:12px 8px;border-bottom:1px solid #eee;'>
-                    {safeCustomerEmail}
-                </td>
-            </tr>
+                                    <tr>
+                                        <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
+                                            Email
+                                        </td>
+                                        <td style='padding:12px 8px;border-bottom:1px solid #eee;'>
+                                            {safeCustomerEmail}
+                                        </td>
+                                    </tr>
 
-            <tr>
-                <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
-                    Service
-                </td>
-                <td style='padding:12px 8px;border-bottom:1px solid #eee;'>
-                    {safeServiceName}
-                </td>
-            </tr>
+                                    <tr>
+                                        <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
+                                            Service
+                                        </td>
+                                        <td style='padding:12px 8px;border-bottom:1px solid #eee;'>
+                                            {safeServiceName}
+                                        </td>
+                                    </tr>
 
-            <tr>
-                <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
-                    Stylist
-                </td>
-                <td style='padding:12px 8px;border-bottom:1px solid #eee;'>
-                    {safeStaffName}
-                </td>
-            </tr>
+                                    <tr>
+                                        <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
+                                            Stylist
+                                        </td>
+                                        <td style='padding:12px 8px;border-bottom:1px solid #eee;'>
+                                            {safeStaffName}
+                                        </td>
+                                    </tr>
 
-            <tr>
-                <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
-                    Date
-                </td>
-                <td style='padding:12px 8px;border-bottom:1px solid #eee;'>
-                    {formattedDate}
-                </td>
-            </tr>
+                                    <tr>
+                                        <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
+                                            Date
+                                        </td>
+                                        <td style='padding:12px 8px;border-bottom:1px solid #eee;'>
+                                            {formattedDate}
+                                        </td>
+                                    </tr>
 
-            <tr>
-                <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
-                    Time
-                </td>
-                <td style='padding:12px 8px;border-bottom:1px solid #eee;'>
-                    {formattedTime}
-                </td>
-            </tr>
+                                    <tr>
+                                        <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
+                                            Time
+                                        </td>
+                                        <td style='padding:12px 8px;border-bottom:1px solid #eee;'>
+                                            {formattedTime}
+                                        </td>
+                                    </tr>
 
-            <tr>
-                <td style='padding:12px 8px;border-bottom:1px solid #eee;color:#777;'>
-                    Amount
-                </td>
-                <td style='padding:12px 8px;border-bottom:1px solid #eee;
-                           color:#172b4d;font-weight:bold;'>
-                    &#8377;{amount}
-                </td>
-            </tr>
+                                   {amountDetailsHtml}
 
-            <tr>
-                <td style='padding:12px 8px;color:#777;'>
-                    Status
-                </td>
-                <td style='padding:12px 8px;color:#b18b4a;font-weight:bold;'>
-                    {safeStatus}
-                </td>
-            </tr>
+                                    <tr>
+                                        <td style='padding:12px 8px;color:#777;'>
+                                            Status
+                                        </td>
+                                        <td style='padding:12px 8px;color:#b18b4a;font-weight:bold;'>
+                                            {safeStatus}
+                                        </td>
+                                    </tr>
 
-        </table>
+                                </table>
 
-        <!-- Additional Notes -->
-        <div style='margin-top:20px;padding:15px;
-                    background:#f8f9fb;border-radius:8px;'>
+                                <!-- Additional Notes -->
+                                <div style='margin-top:20px;padding:15px;
+                                            background:#f8f9fb;border-radius:8px;'>
 
-            <h4 style='margin:0 0 8px;color:#172b4d;'>
-                Additional Notes
-            </h4>
+                                    <h4 style='margin:0 0 8px;color:#172b4d;'>
+                                        Additional Notes
+                                    </h4>
 
-            <p style='margin:0;font-size:13px;line-height:1.6;color:#666;'>
-                {safeNotes}
-            </p>
-        </div>
+                                    <p style='margin:0;font-size:13px;line-height:1.6;color:#666;'>
+                                        {safeNotes}
+                                    </p>
+                                </div>
 
-        <p style='margin-top:25px;font-size:14px;
-                  line-height:1.7;color:#555;'>
-            Please review and manage this appointment in your
-            {safeShortSalonName} dashboard.
-        </p>
+                                <p style='margin-top:25px;font-size:14px;
+                                          line-height:1.7;color:#555;'>
+                                    Please review and manage this appointment in your
+                                    {safeShortSalonName} dashboard.
+                                </p>
 
-    </div>
+                            </div>
 
-    <!-- Contact Footer -->
-    <div style='background:#172b4d;padding:23px 25px;
-                text-align:center;color:#ffffff;'>
+                            <!-- Contact Footer -->
+                            <div style='margin:0 25px;padding:20px 0 24px;
+                                        border-top:2px solid #d4af37;text-align:center;'>
 
-        <h3 style='margin:0 0 12px;color:#d4af70;font-size:17px;'>
-            Salon Contact Details
-        </h3>
+                                <p style='margin:0 0 10px;color:#a07814;font-size:14px;
+                                          font-weight:bold;'>
+                                    CONTACT / HELPLINE
+                                </p>
 
-        <p style='margin:7px 0;font-size:13px;color:#ffffff;'>
-            Phone:
-            <a href='tel:{safeSupportPhone}'
-               style='color:#ffffff;text-decoration:none;'>
-                {safeSupportPhone}
-            </a>
-        </p>
+                                <p style='margin:0 0 10px;font-size:13px;line-height:1.8;color:#505050;'>
+                                    Phone:
+                                    <a href='tel:{safeSupportPhone}'
+                                       style='color:#505050;text-decoration:none;'>{safeSupportPhone}</a>
+                                    &nbsp; | &nbsp;
+                                    Email:
+                                    <a href='mailto:{safeSupportEmail}'
+                                       style='color:#505050;text-decoration:none;'>{safeSupportEmail}</a>
+                                </p>
 
-        <p style='margin:7px 0;font-size:13px;color:#ffffff;'>
-            Email:
-            <a href='mailto:{safeSupportEmail}'
-               style='color:#ffffff;text-decoration:none;'>
-                {safeSupportEmail}
-            </a>
-        </p>
+                                <p style='margin:0 0 8px;font-size:12px;color:#777777;'>
+                                    {safeAddress}
+                                </p>
 
-        <p style='margin:12px 0 0;font-size:12px;
-                  line-height:1.6;color:#d5d9e0;'>
-            {safeAddress}
-        </p>
+                                <p style='margin:0;font-size:12px;color:#777777;'>
+                                    Thank you for choosing {safeShortSalonName}!
+                                </p>
+                            </div>
 
-        <div style='border-top:1px solid #40516b;
-                    margin-top:20px;padding-top:15px;'>
-
-            <p style='margin:0;font-size:11px;color:#cbd2dc;'>
-                Thank you for choosing {safeSalonName}.
-            </p>
-
-        </div>
-    </div>
-
-</div>
-</body>
-</html>";
+                        </div>
+                        </body>
+                        </html>";
 
             // 1. SEND EMAIL TO OWNER
             if (!string.IsNullOrWhiteSpace(ownerEmail))
             {
                 try
                 {
-                    await _emailService.SendEmailAsync(
-                        ownerEmail,
-                        ownerSubject,
-                        emailBody
-                    );
+                    await _emailService.SendEmailAsync(ownerEmail, ownerSubject, emailBody);
                 }
                 catch (Exception ex)
                 {
@@ -1302,24 +1489,11 @@ namespace SalonSphere.Infrastructure.Services
                 {
                     string customerEmailBody = emailBody
                         .Replace("New Appointment Booking", "Your Appointment Details")
-                        .Replace(
-                            ownerMessage,
-                            System.Net.WebUtility.HtmlEncode(customerMessage)
-                        )
-                        .Replace(
-                            "Hello,",
-                            $"Hello {safeCustomerName},"
-                        )
-                        .Replace(
-                            $"Please review and manage this appointment in your {safeShortSalonName} dashboard.",
-                            "If you have any questions or need to make changes to your appointment, please contact us."
-                        );
+                        .Replace(ownerMessage, System.Net.WebUtility.HtmlEncode(customerMessage))
+                        .Replace("Hello,", $"Hello {safeCustomerName},")
+                        .Replace($"Please review and manage this appointment in your {safeShortSalonName} dashboard.", "If you have any questions or need to make changes to your appointment, please contact us.");
 
-                    await _emailService.SendEmailAsync(
-                        customerEmail,
-                        customerSubject,
-                        customerEmailBody
-                    );
+                    await _emailService.SendEmailAsync(customerEmail, customerSubject, customerEmailBody);
                 }
                 catch (Exception ex)
                 {
@@ -1327,7 +1501,5 @@ namespace SalonSphere.Infrastructure.Services
                 }
             }
         }
-
-
     }
 }
