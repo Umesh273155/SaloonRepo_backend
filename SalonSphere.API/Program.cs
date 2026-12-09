@@ -42,6 +42,7 @@ builder.Services.AddScoped<IBillingService, BillingService>();
 builder.Services.AddScoped<IGalleryService, GalleryService>();
 builder.Services.AddScoped<IContactService, ContactService>();
 builder.Services.AddScoped<ICouponService, CouponService>();
+builder.Services.AddScoped<IDashboardService, DashboardService>();
 
 // Email Configuration
 builder.Services.Configure<EmailSettings>(builder.Configuration.GetSection("EmailSettings"));
