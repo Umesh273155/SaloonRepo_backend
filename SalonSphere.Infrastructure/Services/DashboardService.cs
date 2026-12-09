@@ -15,9 +15,7 @@ namespace SalonSphere.Infrastructure.Services
         private readonly ApplicationDbContext _context;
         private readonly IHttpContextAccessor _httpContextAccessor;
 
-        public DashboardService(
-            ApplicationDbContext context,
-            IHttpContextAccessor httpContextAccessor)
+        public DashboardService(ApplicationDbContext context,IHttpContextAccessor httpContextAccessor)
         {
             _context = context;
             _httpContextAccessor = httpContextAccessor;
@@ -38,8 +36,7 @@ namespace SalonSphere.Infrastructure.Services
                 .FirstOrDefaultAsync();
 
             if (!salonId.HasValue)
-                throw new UnauthorizedAccessException(
-                    "Salon not found for logged-in user.");
+                throw new UnauthorizedAccessException("Salon not found for logged-in user.");
 
             return salonId.Value;
         }
@@ -47,43 +44,28 @@ namespace SalonSphere.Infrastructure.Services
         // CHECK SUCCESSFUL PAYMENT STATUS
         private static bool IsRevenuePaymentStatus(string status)
         {
-            return status == "Paid" ||
-                   status == "PartiallyPaid" ||
-                   status == "PartiallyRefunded";
+            return status == "Paid" || status == "PartiallyPaid" || status == "PartiallyRefunded";
         }
 
         // GET COMPLETE DASHBOARD DATA
-        public async Task<ApiResponse<DashboardResponseDto>> GetDashboardAsync(
-            string period)
+        public async Task<ApiResponse<DashboardResponseDto>> GetDashboardAsync(string period)
         {
             int salonId = await GetSalonIdAsync();
 
             // 1. SUMMARY
 
             var totalRevenue = await _context.Payments
-                .Where(p =>
-                    p.SalonId == salonId &&
-                    (p.Status == "Paid" ||
-                     p.Status == "PartiallyPaid" ||
-                     p.Status == "PartiallyRefunded"))
-                .Select(p =>
-                    p.Amount -
-                    (p.Refunds.Sum(r =>
-                        (decimal?)r.RefundAmount) ?? 0m))
+                .Where(p =>p.SalonId == salonId &&  (p.Status == "Paid" || p.Status == "PartiallyPaid" || p.Status == "PartiallyRefunded"))
+                .Select(p =>p.Amount - (p.Refunds.Sum(r =>(decimal?)r.RefundAmount) ?? 0m))
                 .SumAsync();
 
-            var totalAppointments = await _context.Appointments
-                .CountAsync(a => a.SalonId == salonId);
+            var totalAppointments = await _context.Appointments.CountAsync(a => a.SalonId == salonId);
 
             var totalCustomers = await _context.Customers
-                .CountAsync(c =>
-                    c.SalonId == salonId &&
-                    c.IsActive);
+                .CountAsync(c => c.SalonId == salonId && c.IsActive);
 
             var activeStaff = await _context.StaffMembers
-                .CountAsync(s =>
-                    s.SalonId == salonId &&
-                    s.IsActive);
+                .CountAsync(s => s.SalonId == salonId && s.IsActive);
 
             var summary = new DashboardSummaryDto
             {
@@ -106,8 +88,7 @@ namespace SalonSphere.Infrastructure.Services
             {
                 case "week":
 
-                    int daysFromMonday =
-                        ((int)today.DayOfWeek + 6) % 7;
+                    int daysFromMonday = ((int)today.DayOfWeek + 6) % 7;
 
                     startDate = today.AddDays(-daysFromMonday);
                     endDate = startDate.AddDays(7);
@@ -127,10 +108,7 @@ namespace SalonSphere.Infrastructure.Services
 
                     period = "month";
 
-                    startDate = new DateTime(
-                        today.Year,
-                        today.Month,
-                        1);
+                    startDate = new DateTime(today.Year,today.Month,1);
 
                     endDate = startDate.AddMonths(1);
 
@@ -141,36 +119,20 @@ namespace SalonSphere.Infrastructure.Services
             // Paid + PartiallyPaid + PartiallyRefunded
 
             var paymentRecords = await _context.Payments
-                .Where(p =>
-                    p.SalonId == salonId &&
-                    (p.Status == "Paid" ||
-                     p.Status == "PartiallyPaid" ||
-                     p.Status == "PartiallyRefunded") &&
-                    (p.PaymentDate ?? p.CreatedAt) >= startDate &&
-                    (p.PaymentDate ?? p.CreatedAt) < endDate)
+                .Where(p => p.SalonId == salonId && (p.Status == "Paid" || p.Status == "PartiallyPaid" || p.Status == "PartiallyRefunded") && (p.PaymentDate ?? p.CreatedAt) >= startDate && (p.PaymentDate ?? p.CreatedAt) < endDate)
                 .Select(p => new
                 {
                     PaymentDate = p.PaymentDate ?? p.CreatedAt,
 
-                    NetAmount = p.Amount -
-                        (p.Refunds.Sum(r =>
-                            (decimal?)r.RefundAmount) ?? 0m)
+                    NetAmount = p.Amount - (p.Refunds.Sum(r => (decimal?)r.RefundAmount) ?? 0m)
                 })
                 .ToListAsync();
 
             // 4. GROUP REVENUE DATE-WISE
 
             var groupedRevenue = paymentRecords
-                .GroupBy(p =>
-                    period == "year"
-                        ? new DateTime(
-                            p.PaymentDate.Year,
-                            p.PaymentDate.Month,
-                            1)
-                        : p.PaymentDate.Date)
-                .ToDictionary(
-                    g => g.Key,
-                    g => g.Sum(x => x.NetAmount));
+                .GroupBy(p => period == "year" ? new DateTime(p.PaymentDate.Year,p.PaymentDate.Month,1): p.PaymentDate.Date)
+                .ToDictionary(g => g.Key,g => g.Sum(x => x.NetAmount));
 
             // 5. GENERATE CHART DATA
 
@@ -180,16 +142,12 @@ namespace SalonSphere.Infrastructure.Services
             {
                 for (int month = 1; month <= 12; month++)
                 {
-                    var date = new DateTime(
-                        today.Year,
-                        month,
-                        1);
+                    var date = new DateTime(today.Year,month,1);
 
                     revenue.Add(new RevenueChartDto
                     {
                         Date = date,
-                        Revenue = groupedRevenue.GetValueOrDefault(
-                            date, 0m)
+                        Revenue = groupedRevenue.GetValueOrDefault(date, 0m)
                     });
                 }
             }
@@ -213,9 +171,7 @@ namespace SalonSphere.Infrastructure.Services
             // 6. POPULAR SERVICES
 
             var popularServices = await _context.Appointments
-                .Where(a =>
-                    a.SalonId == salonId &&
-                    a.Status != "Cancelled")
+                .Where(a => a.SalonId == salonId && a.Status != "Cancelled")
                 .GroupBy(a => new
                 {
                     a.ServiceId,
