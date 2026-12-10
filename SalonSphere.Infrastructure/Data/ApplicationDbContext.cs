@@ -33,6 +33,7 @@ namespace SalonSphere.Infrastructure.Data
         public DbSet<GalleryMedia> GalleryMedia => Set<GalleryMedia>();
         public DbSet<Coupon> Coupons => Set<Coupon>();
         public DbSet<CouponUsage> CouponUsages => Set<CouponUsage>();
+        public DbSet<Offer> Offers => Set<Offer>();
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
