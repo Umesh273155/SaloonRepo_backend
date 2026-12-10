@@ -34,6 +34,7 @@ namespace SalonSphere.Infrastructure.Data
         public DbSet<Coupon> Coupons => Set<Coupon>();
         public DbSet<CouponUsage> CouponUsages => Set<CouponUsage>();
         public DbSet<Offer> Offers => Set<Offer>();
+        public DbSet<OfferEmailLog> OfferEmailLogs => Set<OfferEmailLog>();
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);

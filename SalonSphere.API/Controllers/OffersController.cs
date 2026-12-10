@@ -101,5 +101,20 @@ namespace SalonSphere.API.Controllers
             }
             return Ok(response);
         }
+
+        [HttpPost("send-campaign")]
+        public async Task<IActionResult> SendCampaign([FromBody] SendOfferCampaignReqDto request)
+        {
+            var response = await _offerService.SendCampaignAsync(request);
+            return Ok(response);
+        }
+
+        [HttpGet("{offerId:int}/campaign-history")]
+        public async Task<IActionResult> GetCampaignHistory(int offerId)
+        {
+            var response = await _offerService.GetCampaignHistoryAsync(offerId);
+            return Ok(response);
+        }
+
     }
 }

@@ -1,6 +1,7 @@
 ﻿
 
 using SalonSphere.Application.DTOs.Offers;
+using SalonSphere.Application.DTOs.Offers.SalonSphere.Application.DTOs;
 using SalonSphere.Application.Helper;
 
 namespace SalonSphere.Application.Interfaces
@@ -19,6 +20,10 @@ namespace SalonSphere.Application.Interfaces
 
         Task<ApiResponse<bool>> UpdatePublishStatusAsync(int offerId, bool isPublished);
         Task<ApiResponse<bool>> DeleteAsync(int offerId);
+
+        Task<ApiResponse<OfferCampaignSummaryDto>> SendCampaignAsync(SendOfferCampaignReqDto request);
+
+        Task<ApiResponse<List<OfferEmailLogResponseDto>>> GetCampaignHistoryAsync(int offerId);
 
     }
 

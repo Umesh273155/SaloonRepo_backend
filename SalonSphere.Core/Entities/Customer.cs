@@ -23,6 +23,10 @@ namespace SalonSphere.Core.Entities
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
         public DateTime? UpdatedAt { get; set; }
+        public bool IsMarketingConsent { get; set; } = true;
+
+        public DateTime? MarketingConsentAt { get; set; } = DateTime.UtcNow;
+
 
         // Navigation Properties
         public Salon Salon { get; set; } = null!;// Iska matlab hai ki ek Customer kisi ek Salon se belong karta hai.

@@ -58,6 +58,14 @@ namespace SalonSphere.Infrastructure.Data.Configurations
                 .IsRequired(false)
                 .OnDelete(DeleteBehavior.SetNull);
 
+            builder.Property(x => x.IsMarketingConsent)
+            .IsRequired()
+            .HasDefaultValue(true);
+
+            builder.Property(x => x.MarketingConsentAt)
+           .IsRequired(false);
+
+
         }
     }
 }
