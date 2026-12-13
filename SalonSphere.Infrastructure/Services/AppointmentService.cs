@@ -26,6 +26,19 @@ namespace SalonSphere.Infrastructure.Services
             "Cancelled"
         };
 
+
+        // Temporary unique value used until the database generates AppointmentId.
+        private static string GenerateTemporaryBookingId()
+        {
+            return $"TMP{Guid.NewGuid():N}"[..23];
+        }
+
+        // Final format: BOK + appointment date (ddMMyyyy) + database identity.
+        private static string GenerateBookingId(Appointment appointment)
+        {
+            return $"BOK{appointment.AppointmentDate:ddMMyyyy}{appointment.AppointmentId}";
+        }
+
         public AppointmentService(ApplicationDbContext context, IHttpContextAccessor httpContextAccessor, IConfiguration configuration, IEmailService emailService, ICouponService couponService)
         {
             _context = context;
@@ -286,6 +299,7 @@ namespace SalonSphere.Infrastructure.Services
 
                 var appointment = new Appointment
                 {
+                    BookingId = GenerateTemporaryBookingId(),
                     SalonId = salonId,
 
                     CustomerId = customer!.CustomerId,
@@ -332,11 +346,13 @@ namespace SalonSphere.Infrastructure.Services
                         };
                     }
                 }
-                else
-                {
-                    // No coupon applied
-                    await _context.SaveChangesAsync();
-                }
+
+                // First save obtains the database-generated AppointmentId.
+                await _context.SaveChangesAsync();
+
+                // Generate and save the final BookingId before transaction commit.
+                appointment.BookingId = GenerateBookingId(appointment);
+                await _context.SaveChangesAsync();
 
                 await transaction.CommitAsync();
 
@@ -608,6 +624,7 @@ namespace SalonSphere.Infrastructure.Services
                 // CREATE APPOINTMENT
                 var appointment = new Appointment
                 {
+                    BookingId = GenerateTemporaryBookingId(),
                     SalonId = salonId,
 
                     CustomerId = customer.CustomerId,
@@ -655,11 +672,13 @@ namespace SalonSphere.Infrastructure.Services
                         };
                     }
                 }
-                else
-                {
-                    // No coupon applied
-                    await _context.SaveChangesAsync();
-                }
+
+                // First save obtains the database-generated AppointmentId.
+                await _context.SaveChangesAsync();
+
+                // Generate and save the final BookingId before transaction commit.
+                appointment.BookingId = GenerateBookingId(appointment);
+                await _context.SaveChangesAsync();
 
                 // COMMIT TRANSACTION
                 await transaction.CommitAsync();
@@ -672,7 +691,7 @@ namespace SalonSphere.Infrastructure.Services
                 {
                     try
                     {
-                        await SendAppointmentBookingEmailsAsync(appointment,request.CouponCode);
+                        await SendAppointmentBookingEmailsAsync(appointment, request.CouponCode);
                     }
                     catch (Exception ex)
                     {
@@ -1041,6 +1060,7 @@ namespace SalonSphere.Infrastructure.Services
             return new AppointmentResDto
             {
                 AppointmentId = appointment.AppointmentId,
+                BookingId = appointment.BookingId,
                 CustomerId = appointment.CustomerId,
                 CustomerName = appointment.CustomerName,
                 CustomerPhone = appointment.CustomerPhone,
@@ -1270,9 +1290,9 @@ namespace SalonSphere.Infrastructure.Services
                                         </tr>";
 
             // Owner and customer email subjects.
-            string ownerSubject = $"New Appointment Booking - #{appointment.AppointmentId}";
+            string ownerSubject = $"New Appointment Booking - {appointment.BookingId}";
 
-            string customerSubject = $"Appointment Booking Received - {salonName}";
+            string customerSubject = $"Appointment Booking Received - {appointment.BookingId}";
 
             // Booking status based message.
             string customerMessage = string.Equals(appointment.Status, "Confirmed", StringComparison.OrdinalIgnoreCase)
@@ -1336,7 +1356,7 @@ namespace SalonSphere.Infrastructure.Services
                                         </td>
                                         <td style='padding:12px 8px;border-bottom:1px solid #eee;
                                                    color:#172b4d;font-weight:bold;'>
-                                            #{appointment.AppointmentId}
+                                            {System.Net.WebUtility.HtmlEncode(appointment.BookingId)}
                                         </td>
                                     </tr>
 

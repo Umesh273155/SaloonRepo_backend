@@ -35,6 +35,11 @@ namespace SalonSphere.Infrastructure.Migrations
                     b.Property<TimeSpan>("AppointmentTime")
                         .HasColumnType("time(6)");
 
+                    b.Property<string>("BookingId")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime(6)");
 
@@ -91,6 +96,9 @@ namespace SalonSphere.Infrastructure.Migrations
                         .HasDefaultValue("Pending");
 
                     b.HasKey("AppointmentId");
+
+                    b.HasIndex("BookingId")
+                        .IsUnique();
 
                     b.HasIndex("CustomerId");
 
