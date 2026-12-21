@@ -4,6 +4,7 @@ namespace SalonSphere.Core.Entities
     public class Appointment
     {
         public int AppointmentId { get; set; }
+        public string BookingId { get; set; } = string.Empty;
 
         public int SalonId { get; set; }
 

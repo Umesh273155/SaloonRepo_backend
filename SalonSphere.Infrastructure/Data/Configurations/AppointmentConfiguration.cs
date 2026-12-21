@@ -13,6 +13,9 @@ namespace SalonSphere.Infrastructure.Data.Configurations
             builder.ToTable("Appointments");
 
             builder.HasKey(a => a.AppointmentId);
+            builder.Property(a => a.BookingId).HasMaxLength(30).IsRequired();
+
+            builder.HasIndex(a => a.BookingId).IsUnique();
 
             builder.Property(a => a.CustomerName)
                 .IsRequired()
@@ -68,6 +71,7 @@ namespace SalonSphere.Infrastructure.Data.Configurations
                 .WithMany()
                 .HasForeignKey(a => a.StaffId)
                 .OnDelete(DeleteBehavior.Restrict);
+
 
             builder.HasIndex(a => new
             {

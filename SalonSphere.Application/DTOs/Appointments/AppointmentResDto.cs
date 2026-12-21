@@ -3,6 +3,7 @@
     public class AppointmentResDto
     {
         public int AppointmentId { get; set; }
+        public string BookingId { get; set; } = string.Empty;
         public int? CustomerId { get; set; }
         public string CustomerName { get; set; } = string.Empty;
         public string CustomerPhone { get; set; } = string.Empty;
